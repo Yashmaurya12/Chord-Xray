@@ -69,3 +69,19 @@ The initial Phase 2 run (`phase2-quick.json`) accidentally left the old librarie
 | Repeat-voted loop match | 100.00% | 91.67% | -8.33 pp |
 
 The model-led result improves beat tracking and retains perfect meter accuracy, while the synthetic chord and repeat-loop metrics regress. The synthetic set is deliberately simple and does not represent mixed commercial songs, but these results are not evidence of a general chord-accuracy gain. The corrected default follows the requested backend selection; real-world labeled evaluation is still needed. The raw corrected report is `phase2-primary.json`; as with Phase 0, `--skip-tabs` omits note/transcription metrics.
+
+## Phase 3 real-song chord check
+
+Recorded 2026-12-05 using the existing cached analyses and separated stems for three real recordings. No synthetic fixtures were used. CREMA was run on the accompaniment stem, the full mix, or both, then its posteriors were averaged. References came from online chord charts:
+
+- Zaalima's cached 2:52 recording: chord vocabulary listed by [ChordU](https://chordu.com/artist-chords-harshdeep-arijit-singh).
+- Perfect: core chords listed for the official music video by [Mazmazika](https://www.mazmazika.com/chordanalyzer/ed-sheeran-songs/perfect-chords).
+- How to Save a Life: bars 21–32 from [GrooveSheet's full-mix chart](https://www.groovesheet.net/explore/how-to-save-a-life-the-fray-85f650b2/chords). A timing offset was searched because the cached video and chart durations differ.
+
+| Track | Reference scope | Accompaniment stem | Full mix | Full mix + stem |
+| --- | --- | ---: | ---: | ---: |
+| How to Save a Life | Root/quality accuracy, 12 timed bars | 25.53% | 37.28% | 37.61% |
+| Zaalima | Listed chord vocabulary precision | 100.00% | 98.04% | 100.00% |
+| Perfect | Core chord vocabulary precision | 99.63% | 100.00% | 100.00% |
+
+This supports combining full-mix and accompaniment evidence: it improved the timed How to Save a Life excerpt and retained the listed chord sets on the other two tracks. The How to Save a Life score remains low. Zaalima and Perfect are vocabulary-only checks, not time-aligned accuracy, and the online charts are not independent human annotations. This small set does not establish general real-song accuracy. The local report is `real-cached-chord-results.json` (ignored by Git); rerun with `python -m evaluation.cached_real_chord_sweep` from `backend`.

@@ -73,7 +73,7 @@ def evaluate_song(song, smoke_only=False):
         started = time.perf_counter()
         duration, rhythm, cents, key, chords, arrangement, _ = analyze_stems(
             stems, settings.chord_vocabulary, settings.arrangement_review_url,
-            settings.arrangement_review_token)
+            settings.arrangement_review_token, wav)
         times["rhythm_chords_arrangement"] = time.perf_counter() - started
         result = {"id": song["id"], "duration_seconds": round(duration, 3),
                   "estimated_bpm": rhythm.bpm, "estimated_meter": rhythm.meter,

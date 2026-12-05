@@ -23,6 +23,10 @@ class TrackMeta(BaseModel):
     suggested_capo: int = 0
     isolated_guitar: bool = False
     key: Optional[str] = None
+    chroma_key: Optional[str] = None
+    chord_key: Optional[str] = None
+    key_source: Optional[Literal["chroma", "chords", "chroma+chords"]] = None
+    chord_key_fit: Optional[float] = Field(None, ge=0, le=1)
     reference_cents: Optional[float] = None
     tuning: str = "standard"
     tuning_hint: Optional[str] = None
@@ -84,6 +88,12 @@ class TrackAnalysis(BaseModel):
     notes: NotesByInstrument
     bar_boundaries: List[float] = Field(default_factory=list)
     arrangement: Optional[dict] = None
+
+
+class BeatGridCorrection(BaseModel):
+    beats: List[float] = Field(..., min_length=4, max_length=40000)
+    meter: Literal[3, 4]
+    beat_one_index: int = Field(..., ge=0)
 
 
 class IngestResponse(BaseModel):

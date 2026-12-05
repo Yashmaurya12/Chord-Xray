@@ -18,7 +18,8 @@ YouTube search and downloading require network access and the backend's `yt-dlp`
 - Separate audio into vocals, accompaniment/guitar, bass, and drums stems with Demucs.
 - Optionally use the six-stem `htdemucs_6s` model to isolate guitar. The four-channel mixer uses that isolated guitar stem when present; piano and other accompaniment from the six-stem model are not included in the four-channel mix.
 - Estimate tempo, beats, meter (3/4 or 4/4), bar boundaries, and reference pitch.
-- Decode chord names using guitar and bass chroma, a key estimate, and a Viterbi sequence smoother.
+- Estimate the key from chroma profiles and duration-weighted chord roots/qualities. The analysis response keeps both estimates (`chroma_key`, `chord_key`) and labels the selected key source; chord evidence replaces chroma only when its fit and score margin are strong.
+- Decode chord names using guitar and bass chroma, then smooth the sequence with a Viterbi decoder.
 - Smooth chord evidence into playable bar and half-bar slots. Standard chord vocabulary favors triads, common sevenths, and suspended chords; the `full` vocabulary is also biased toward simpler forms.
 - Transcribe polyphonic guitar and bass notes, verify guitar attacks against the rhythm stem, and assign playable string/fret positions.
 - Save analyses and separated stems in a local cache keyed by the source audio's SHA-256 hash. Reanalysis replaces a cached analysis only after a new analysis succeeds.
@@ -41,6 +42,7 @@ YouTube search and downloading require network access and the backend's `yt-dlp`
 - Slow playback from `0.5x` to `1.0x` with pitch-preserving audio where the browser supports it.
 - Transpose stems and notation together with an AudioWorklet (requires HTTPS or localhost and browser AudioWorklet support).
 - Use the count-in, A–B looping, and studio keyboard shortcuts: `Space` play/pause, `A` set loop start, `B` set loop end, and `L` toggle looping.
+- Correct a cached song's beat grid in the studio: choose 3/4 or 4/4, select beat 1, and drag bar lines. Saving rebuilds chords, sections, and strumming from the existing separated stems without repeating separation.
 - View guitar or bass notes on a scrolling, high-DPI fretboard synchronized to the Web Audio clock.
 - Edit guitar tab notes by moving, adding, removing, or changing a note's string and fret. Tab edits and practice settings are saved per track in this browser.
 - Browse chord-library voicings with finger numbers and select a shape for the studio.
@@ -49,7 +51,7 @@ YouTube search and downloading require network access and the backend's `yt-dlp`
 
 - `backend/` — FastAPI API, audio ingest, Demucs separation, analysis, transcription, cache, and tests.
 - `frontend/` — Next.js App Router studio and browser audio playback.
-- `backend/evaluation/` — deterministic synthetic-song benchmark and optional arrangement-review schema/prompt.
+- `backend/evaluation/` — deterministic synthetic benchmark, local audio evaluators, cached-song weak-label reports, and optional arrangement-review schema/prompt.
 
 ## Requirements
 
@@ -134,7 +136,7 @@ The frontend uses `NEXT_PUBLIC_API_URL` to find the backend when needed. The Spo
 
 Beat This! is the default beat and downbeat tracker. Its `final0` checkpoint downloads on first use. If Beat This!, its checkpoint, or inference is unavailable, the analyzer logs the reason and falls back to librosa. Set `CHORD_XRAY_BEAT_TRACKER=librosa` to explicitly use the fallback. DBN postprocessing is off by default. [Beat This! inference API](https://github.com/CPJKU/beat_this).
 
-CREMA ONNX is the default chord recognizer. On first analysis, Chord X-Ray downloads its 2.7 MB model from a pinned Hugging Face revision into the model cache, verifies SHA-256, then atomically installs it. ONNX chord probabilities drive the chord decoder by default; key-aware Viterbi smoothing remains applied after recognition. If ONNX Runtime, model download, or inference is unavailable, the analyzer logs the reason and falls back to the chroma/Viterbi chord recognizer. Set `CHORD_XRAY_NEURAL_CHORD_WEIGHT` below `1.0` to blend the CREMA probabilities with chroma scores, or set `CHORD_XRAY_NEURAL_CHORD_LABELS` to use a custom chroma-input ONNX model. The CREMA model is BSD-2-Clause; attribution and license details are in the model card. [CREMA ONNX model](https://huggingface.co/thebluescreen/crema-chords-onnx), [ONNX Runtime](https://onnxruntime.ai/).
+CREMA ONNX is the default chord recognizer. On first analysis, Chord X-Ray downloads its 2.7 MB model from a pinned Hugging Face revision into the model cache, verifies SHA-256, then atomically installs it. The decoder combines CREMA probabilities from the full mix and separated accompaniment stem, then applies key-aware Viterbi smoothing. If the full mix is unavailable, it uses the accompaniment stem alone. When the selected chord vocabulary cannot represent CREMA classes, fusion discounts those unsupported classes and lowers model influence for ambiguous slots. If ONNX Runtime, model download, or inference is unavailable, the analyzer logs the reason and falls back to the chroma/Viterbi chord recognizer. Set `CHORD_XRAY_NEURAL_CHORD_WEIGHT` below `1.0` to blend the CREMA probabilities with chroma scores, or set `CHORD_XRAY_NEURAL_CHORD_LABELS` to use a custom chroma-input ONNX model. The CREMA model is BSD-2-Clause; attribution and license details are in the model card. [CREMA ONNX model](https://huggingface.co/thebluescreen/crema-chords-onnx), [ONNX Runtime](https://onnxruntime.ai/).
 
 Chord verification compares each chosen slot with the matching bar's observed chroma. It adds `verification_residual` and `low_confidence`, preserves the selected chord, and retains up to three alternatives. Existing `confidence` remains the raw value; `raw_confidence` makes that explicit. `calibrated_confidence` is only populated when a calibration file is configured. To fit one from labeled samples, provide JSON such as `{"samples":[{"raw_confidence":0.7,"correct":true},{"raw_confidence":0.4,"correct":false}]}` and run `python -m evaluation.calibrate_confidence samples.json --output calibration.json`. Calibration is only as representative as its labeled examples; no calibration curve is bundled because no independent labeled real-song set is currently available.
 
@@ -158,6 +160,7 @@ All API paths are served by FastAPI at the backend origin.
 | `GET /api/jobs/{job_id}/preview` | Read chords and stems once ready, while note transcription continues |
 | `POST /api/jobs/{job_id}/cancel` | Cancel a queued job or request cancellation at a safe stage boundary |
 | `POST /api/tracks/{track_id}/reanalyze` | Reanalyze a cached track; optional vocabulary query |
+| `POST /api/tracks/{track_id}/beat-grid` | Rebuild a cached analysis from corrected `beats`, `meter`, and `beat_one_index` JSON without repeating stem separation |
 | `GET /api/tracks` | List cached track metadata |
 | `GET /api/tracks/{track_id}/analysis` | Get the `TrackAnalysis` response, including chords, notes, stems, and arrangement |
 | `GET /api/tracks/{track_id}/stems/{stem_filename}` | Stream a stem with byte-range support |
@@ -165,7 +168,7 @@ All API paths are served by FastAPI at the backend origin.
 | `POST /api/storage/cleanup` | Apply configured age and total-size cache limits |
 | `DELETE /api/storage/tracks/{track_id}` | Delete one completed track cache |
 
-The API contract keeps the analysis in the `TrackAnalysis` response. Structured sections, loop fit, capo, strumming, and bar timing are fields inside its existing `arrangement` object. Analysis files are written to a temporary file and atomically replaced after successful processing; failed reanalysis leaves the prior completed result available.
+The API contract keeps the analysis in the `TrackAnalysis` response. Structured sections, loop fit, capo, strumming, and bar timing are fields inside its existing `arrangement` object. Analysis files are written to a temporary file and atomically replaced after successful processing; failed reanalysis or beat-grid correction leaves the prior completed result available.
 
 The job broker uses a local SQLite database in the storage directory, so no separate queue service is needed. `GET /api/jobs/{job_id}` remains available as a polling fallback to the event stream. ETA values are rough estimates derived from current job progress. Cancellation during a model or analysis stage takes effect when that stage reaches a safe stopping point.
 
@@ -227,7 +230,7 @@ The full evaluation uses audio that you supply locally; the project does not dow
 }
 ```
 
-Audio paths are relative to the manifest. Supported labels are beats and downbeats in seconds, meter `3` or `4`, chord intervals and symbols, and optional note onset/pitch values. `backend/evaluation/dataset.py` validates and loads this manifest format. The loader is groundwork only; a real-audio end-to-end evaluation runner is not implemented yet. To prepare public annotation sets such as Isophonics or JAAH, supply the audio under its own terms and convert its annotations to this normalized format; dataset-specific import adapters are not included yet. Keep audio and labels local and do not commit recordings unless you have permission to share them.
+Audio paths are relative to the manifest. Supported labels are beats and downbeats in seconds, meter `3` or `4`, chord intervals and symbols, and optional note onset/pitch values. `backend/evaluation/dataset.py` validates and loads this format, and `backend/evaluation/full_benchmark.py` runs the labeled audio through normalization, stem separation, and analysis. Dataset-specific import adapters for public sets such as Isophonics or JAAH are not included. Keep audio and labels local and do not commit recordings unless you have permission to share them.
 
 `backend/evaluation/BASELINE.md` records the current synthetic baseline and which real-data accuracy measurements remain pending. The synthetic benchmark acts as quick mode and reports beat/downbeat F-measure, meter accuracy, and per-stage runtime. The full-data runner evaluates locally supplied audio and available labels. Runtime varies with hardware and should be compared on the same machine.
 
@@ -238,3 +241,5 @@ python -m evaluation.full_benchmark path/to/manifest.json --report path/to/repor
 ```
 
 For audio-only smoke checks when no labels are available, pass `--smoke-only`. This mode reports the estimated tempo, meter, key, capo, progression, and processing time; it does not calculate accuracy. Full mode reports only metrics for labels present in each song's manifest entry. It runs local normalization and Demucs separation and can take several minutes per song. The repository ignores `local-*.json` manifests and `real-*.json` reports so local paths and evaluation data are not accidentally shared.
+
+For the nine songs already in the local cache, `python -m evaluation.reanalyze_cached_songs` analyzes cached stems in memory and writes `results-after.json` without changing cached analyses. `results-before.json` is the saved cache snapshot. `real-song-weak-labels.json` contains four user-verified chart labels and five unlabeled songs; `python -m evaluation.score_weak_labels` reports chord-root precision/recall and key categories (`exact`, `relative`, `parallel`, `semitone_off`, `other`). These chart labels are weak references, so the resulting scores are not general real-world accuracy estimates.

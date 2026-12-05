@@ -11,6 +11,10 @@ export interface TrackMeta {
   suggested_capo: number;
   isolated_guitar?: boolean;
   key?: string | null;
+  chroma_key?: string | null;
+  chord_key?: string | null;
+  key_source?: "chroma" | "chords" | "chroma+chords" | null;
+  chord_key_fit?: number | null;
   reference_cents?: number | null;
   tuning_hint?: string | null;
   tuning?: string;

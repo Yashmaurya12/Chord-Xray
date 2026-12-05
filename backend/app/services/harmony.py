@@ -37,6 +37,96 @@ def estimate_key(chroma: np.ndarray) -> tuple[int, bool]:
     return index % 12, index >= 12
 
 
+def _chord_root_quality(symbol):
+    if not symbol or symbol == "N.C.":
+        return None, None
+    root_name = symbol[:2] if symbol[1:2] in ("#", "b") else symbol[:1]
+    root_name = {"Db": "C#", "Eb": "D#", "Gb": "F#", "Ab": "G#", "Bb": "A#"}.get(root_name, root_name)
+    if root_name not in SHARPS:
+        return None, None
+    quality = symbol[len(symbol[:2] if symbol[1:2] in ("#", "b") else symbol[:1]):]
+    if quality.startswith("dim") or quality == "m7b5":
+        kind = "dim"
+    elif quality.startswith("m") and not quality.startswith("maj"):
+        kind = "minor"
+    else:
+        kind = "major"
+    return SHARPS.index(root_name), kind
+
+
+def estimate_chord_key(events):
+    """Estimate major/minor key by duration-weighting chord roots and diatonic quality."""
+    major_quality = ("major", "minor", "minor", "major", "major", "minor", "dim")
+    minor_quality = ("minor", "dim", "major", "minor", "minor", "major", "major")
+    candidates = []
+    total = 0.0
+    usable = []
+    for event in events:
+        root, quality = _chord_root_quality(event.symbol)
+        duration = max(0.0, float(event.end_sec) - float(event.start_sec))
+        if root is None or duration <= 0:
+            continue
+        total += duration
+        usable.append((root, quality, duration))
+    if not total:
+        return None, 0.0, 0.0
+
+    for root in range(12):
+        for minor, scale, qualities in ((False, MAJOR, major_quality),
+                                        (True, MINOR, minor_quality)):
+            weighted = tonic_weight = 0.0
+            for chord_root, quality, duration in usable:
+                offset = (chord_root - root) % 12
+                if offset not in scale:
+                    continue
+                degree = scale.index(offset)
+                quality_fit = 1.0 if quality == qualities[degree] else .35
+                # A major V in minor keys is common and is represented by the
+                # natural minor scale's fifth-degree chord.
+                if minor and offset == 7 and quality == "major":
+                    quality_fit = .85
+                weighted += duration * (.62 + .38 * quality_fit)
+                if offset == 0:
+                    tonic_weight += duration
+            compatibility = weighted / total
+            # A small tonic-duration tie-breaker helps choose between relative
+            # major/minor keys without allowing one tonic event to dominate.
+            score = compatibility + .025 * tonic_weight / total
+            name = (FLATS if (root, minor) in FLAT_KEYS else SHARPS)[root]
+            candidates.append({"key": name + (" minor" if minor else " major"),
+                               "score": score, "compatibility": compatibility,
+                               "tonic_fraction": tonic_weight / total})
+    candidates.sort(key=lambda item: (item["score"], item["tonic_fraction"]), reverse=True)
+    winner = candidates[0]
+    winning_scale = _key_pitch_classes(winner["key"])
+    next_different_scale = next((item for item in candidates[1:]
+                                 if _key_pitch_classes(item["key"]) != winning_scale), None)
+    margin = winner["score"] - next_different_scale["score"] if next_different_scale else 0.0
+    return winner["key"], float(winner["compatibility"]), float(margin)
+
+
+def _key_root_mode(key):
+    if not key:
+        return None, False
+    parts = key.split()
+    root_name = parts[0]
+    root_name = {"Db": "C#", "Eb": "D#", "Gb": "F#", "Ab": "G#", "Bb": "A#"}.get(root_name, root_name)
+    return (SHARPS.index(root_name), len(parts) > 1 and parts[1] == "minor") if root_name in SHARPS else (None, False)
+
+
+def _key_pitch_classes(key):
+    root, minor = _key_root_mode(key)
+    if root is None:
+        return None
+    return frozenset((root + step) % 12 for step in (MINOR if minor else MAJOR))
+
+
+def keys_share_scale(first, second):
+    """Return whether two key names describe the same diatonic pitch set."""
+    first_scale = _key_pitch_classes(first)
+    return first_scale is not None and first_scale == _key_pitch_classes(second)
+
+
 def viterbi(scores: np.ndarray, change_cost: float = .28) -> list[int]:
     if not len(scores):
         return []
@@ -156,9 +246,21 @@ def _ensemble_neural_scores(scores, probabilities, labels, frame_hop, boundaries
         return scores
     local = np.exp((scores - scores.max(axis=1, keepdims=True)) / .18)
     local /= np.maximum(1e-12, local.sum(axis=1, keepdims=True))
-    fused = (1 - weight) * local + weight * mapped
+    # CREMA predicts more qualities than the selected chord vocabulary can
+    # represent. Renormalize the mapped classes, then lower neural influence
+    # when much of its probability lands on unsupported chords or its mapped
+    # candidates are ambiguous.
+    supported_mass = mapped.sum(axis=1) + no_chord
+    model = np.column_stack((mapped, no_chord))
+    model /= np.maximum(1e-12, supported_mass[:, None])
+    ordered = np.sort(model, axis=1)
+    margin = ordered[:, -1] - ordered[:, -2]
+    reliability = np.clip(supported_mass, 0.0, 1.0) * np.clip(margin / .25, .15, 1.0)
+    slot_weight = weight * reliability
+    fused = (1 - slot_weight[:, None]) * local + slot_weight[:, None] * model[:, :-1]
     fallback_no_chord = np.full(len(aligned), .05)
-    fused_no_chord = (1 - weight) * fallback_no_chord + weight * no_chord
+    fused_no_chord = ((1 - slot_weight) * fallback_no_chord
+                      + slot_weight * model[:, -1])
     # Chroma similarity and probability logits have different scales. Log odds
     # against the model's N/X classes keep the explicit no-chord state calibrated.
     return np.log(np.maximum(fused, 1e-12)) - np.log(np.maximum(fused_no_chord[:, None], 1e-12))
@@ -197,7 +299,8 @@ def verify_chord_events(events, bar_chroma, bar_edges, enabled=True, threshold=.
     return verified
 
 
-def decode_harmony(guitar, bass, beats, duration, cents, vocabulary="standard", bass_bias=True, bars=None, meter=4):
+def decode_harmony(guitar, bass, beats, duration, cents, vocabulary="standard", bass_bias=True,
+                   bars=None, meter=4, neural_audio=None, combine_stem_neural=True):
     boundaries = sorted({0.0, duration, *[t for t in beats if 0 < t < duration]})
     harmonic = librosa.feature.chroma_cqt(y=guitar, sr=SR, hop_length=HOP, tuning=cents / 100)
     bass_chroma = librosa.feature.chroma_cqt(
@@ -265,7 +368,16 @@ def decode_harmony(guitar, bass, beats, duration, cents, vocabulary="standard", 
             scores = _ensemble_neural_scores(scores, posteriors, labels, 1.0,
                                              np.arange(len(guitar_beats) + 1), candidates)
     elif settings.neural_chord_model:
-        primary = crema_posteriors(guitar, SR, settings.neural_chord_model)
+        model_audio = guitar if neural_audio is None else neural_audio
+        primary = crema_posteriors(model_audio, SR, settings.neural_chord_model)
+        if neural_audio is not None and combine_stem_neural:
+            stem_posteriors = crema_posteriors(guitar, SR, settings.neural_chord_model)
+            if (primary is not None and stem_posteriors is not None
+                    and primary[1] == stem_posteriors[1]
+                    and primary[0].shape == stem_posteriors[0].shape):
+                primary = ((primary[0] + stem_posteriors[0]) / 2, primary[1], primary[2])
+            elif primary is None:
+                primary = stem_posteriors
         if primary is not None:
             posteriors, labels, frame_hop = primary
             scores = _ensemble_neural_scores(scores, posteriors, labels, frame_hop, boundaries, candidates)

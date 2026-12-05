@@ -1,0 +1,265 @@
+{
+  "before": {
+    "file": "results-pipeline-before.json",
+    "weak_labeled_song_count": 4,
+    "verified_titles": [
+      "The Fray - You Found Me (Official Video)",
+      "Ed Sheeran - Perfect (Official Music Video)",
+      "The Fray - How To Save A Life (Official Video)",
+      "Shawn Mendes - Stitches (Lyrics)"
+    ],
+    "key_categories": {
+      "exact": 3,
+      "relative": 0,
+      "parallel": 0,
+      "semitone_off": 0,
+      "other": 1
+    },
+    "mean_root_precision": 0.9,
+    "mean_root_recall": 1.0,
+    "songs": [
+      {
+        "title": "The Fray - You Found Me (Official Video)",
+        "predicted_key": "B major",
+        "key_category": "exact",
+        "root_agreement": {
+          "root_precision": 0.8,
+          "root_recall": 1.0,
+          "matched_roots": [
+            4,
+            6,
+            8,
+            11
+          ],
+          "predicted_roots": [
+            1,
+            4,
+            6,
+            8,
+            11
+          ],
+          "reference_roots": [
+            4,
+            6,
+            8,
+            11
+          ]
+        }
+      },
+      {
+        "title": "Ed Sheeran - Perfect (Official Music Video)",
+        "predicted_key": "Ab major",
+        "key_category": "exact",
+        "root_agreement": {
+          "root_precision": 1.0,
+          "root_recall": 1.0,
+          "matched_roots": [
+            1,
+            3,
+            5,
+            8
+          ],
+          "predicted_roots": [
+            1,
+            3,
+            5,
+            8
+          ],
+          "reference_roots": [
+            1,
+            3,
+            5,
+            8
+          ]
+        }
+      },
+      {
+        "title": "The Fray - How To Save A Life (Official Video)",
+        "predicted_key": "Bb major",
+        "key_category": "other",
+        "root_agreement": {
+          "root_precision": 0.8,
+          "root_recall": 1.0,
+          "matched_roots": [
+            3,
+            5,
+            7,
+            10
+          ],
+          "predicted_roots": [
+            2,
+            3,
+            5,
+            7,
+            10
+          ],
+          "reference_roots": [
+            3,
+            5,
+            7,
+            10
+          ]
+        }
+      },
+      {
+        "title": "Shawn Mendes - Stitches (Lyrics)",
+        "predicted_key": "Db major",
+        "key_category": "exact",
+        "root_agreement": {
+          "root_precision": 1.0,
+          "root_recall": 1.0,
+          "matched_roots": [
+            1,
+            6,
+            8,
+            10
+          ],
+          "predicted_roots": [
+            1,
+            6,
+            8,
+            10
+          ],
+          "reference_roots": [
+            1,
+            6,
+            8,
+            10
+          ]
+        }
+      }
+    ]
+  },
+  "after": {
+    "file": "results-after.json",
+    "weak_labeled_song_count": 4,
+    "verified_titles": [
+      "The Fray - You Found Me (Official Video)",
+      "Ed Sheeran - Perfect (Official Music Video)",
+      "The Fray - How To Save A Life (Official Video)",
+      "Shawn Mendes - Stitches (Lyrics)"
+    ],
+    "key_categories": {
+      "exact": 3,
+      "relative": 0,
+      "parallel": 0,
+      "semitone_off": 0,
+      "other": 1
+    },
+    "mean_root_precision": 0.9,
+    "mean_root_recall": 1.0,
+    "songs": [
+      {
+        "title": "The Fray - You Found Me (Official Video)",
+        "predicted_key": "B major",
+        "key_category": "exact",
+        "root_agreement": {
+          "root_precision": 0.8,
+          "root_recall": 1.0,
+          "matched_roots": [
+            4,
+            6,
+            8,
+            11
+          ],
+          "predicted_roots": [
+            1,
+            4,
+            6,
+            8,
+            11
+          ],
+          "reference_roots": [
+            4,
+            6,
+            8,
+            11
+          ]
+        }
+      },
+      {
+        "title": "Ed Sheeran - Perfect (Official Music Video)",
+        "predicted_key": "Ab major",
+        "key_category": "exact",
+        "root_agreement": {
+          "root_precision": 1.0,
+          "root_recall": 1.0,
+          "matched_roots": [
+            1,
+            3,
+            5,
+            8
+          ],
+          "predicted_roots": [
+            1,
+            3,
+            5,
+            8
+          ],
+          "reference_roots": [
+            1,
+            3,
+            5,
+            8
+          ]
+        }
+      },
+      {
+        "title": "The Fray - How To Save A Life (Official Video)",
+        "predicted_key": "Bb major",
+        "key_category": "other",
+        "root_agreement": {
+          "root_precision": 0.8,
+          "root_recall": 1.0,
+          "matched_roots": [
+            3,
+            5,
+            7,
+            10
+          ],
+          "predicted_roots": [
+            2,
+            3,
+            5,
+            7,
+            10
+          ],
+          "reference_roots": [
+            3,
+            5,
+            7,
+            10
+          ]
+        }
+      },
+      {
+        "title": "Shawn Mendes - Stitches (Lyrics)",
+        "predicted_key": "Db major",
+        "key_category": "exact",
+        "root_agreement": {
+          "root_precision": 1.0,
+          "root_recall": 1.0,
+          "matched_roots": [
+            1,
+            6,
+            8,
+            10
+          ],
+          "predicted_roots": [
+            1,
+            6,
+            8,
+            10
+          ],
+          "reference_roots": [
+            1,
+            6,
+            8,
+            10
+          ]
+        }
+      }
+    ]
+  },
+  "note": "Metrics use only the four user-verified weak labels; unverified songs are excluded."
+}

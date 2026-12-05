@@ -123,49 +123,57 @@ def classify_strum_slots(strengths, chroma_strength, meter=4):
 
 
 def track_rhythm(drums: np.ndarray, guitar: np.ndarray, duration: float,
-                 tracker_name: str | None = None) -> Rhythm:
+                 tracker_name: str | None = None, grid_override: dict | None = None) -> Rhythm:
     percussion = drums if np.max(np.abs(drums), initial=0) > 1e-4 else guitar
     strength = librosa.onset.onset_strength(y=percussion, sr=SR, hop_length=HOP)
     requested_tracker = (tracker_name or settings.beat_tracker).lower()
-    beat_this_result = _track_with_beat_this(percussion) if requested_tracker == "beat_this" else None
-    selected_tracker = "librosa"
-    if requested_tracker not in ("librosa", "beat_this"):
-        logger.warning("beat_tracker_unavailable requested=%s fallback=librosa", requested_tracker)
-    if beat_this_result is not None:
-        beats, downbeats = beat_this_result
+    selected_tracker = "manual" if grid_override is not None else "librosa"
+    if grid_override is not None:
+        beats = np.asarray(grid_override["beats"], dtype=float)
+        meter = int(grid_override["meter"])
         intervals = np.diff(beats)
         intervals = intervals[(intervals > 0.2) & (intervals < 1.5)]
         bpm = 60 / float(np.median(intervals)) if len(intervals) else 120.0
-        beat_frames = librosa.time_to_frames(beats, sr=SR, hop_length=HOP)
-        meter, phase = _meter_from_downbeats(beats, downbeats, strength, beat_frames)
-        acoustic_phase = _accent_phase(beats, percussion, meter)
-        if acoustic_phase is not None:
-            phase = acoustic_phase
-        starts = beats[phase::meter]
-        selected_tracker = "beat_this"
+        bars = list(grid_override["bars"])
     else:
-        tempo, frames = librosa.beat.beat_track(onset_envelope=strength, sr=SR, hop_length=HOP)
-        bpm = float(np.atleast_1d(tempo)[0])
-        if bpm <= 0 or len(frames) < 4:
-            bpm = 120.0
-            beats = np.arange(0, duration, 60 / bpm)
-            meter, phase = 4, 0
+        beat_this_result = _track_with_beat_this(percussion) if requested_tracker == "beat_this" else None
+        if requested_tracker not in ("librosa", "beat_this"):
+            logger.warning("beat_tracker_unavailable requested=%s fallback=librosa", requested_tracker)
+        if beat_this_result is not None:
+            beats, downbeats = beat_this_result
+            intervals = np.diff(beats)
+            intervals = intervals[(intervals > 0.2) & (intervals < 1.5)]
+            bpm = 60 / float(np.median(intervals)) if len(intervals) else 120.0
+            beat_frames = librosa.time_to_frames(beats, sr=SR, hop_length=HOP)
+            meter, phase = _meter_from_downbeats(beats, downbeats, strength, beat_frames)
+            acoustic_phase = _accent_phase(beats, percussion, meter)
+            if acoustic_phase is not None:
+                phase = acoustic_phase
+            starts = beats[phase::meter]
+            selected_tracker = "beat_this"
         else:
-            beats = librosa.frames_to_time(frames, sr=SR, hop_length=HOP)
-            accents = strength[np.minimum(frames, len(strength) - 1)]
-            # Preserve the previous uncertain-meter fallback until a labeled evaluation supports another choice.
-            down_scores = []
-            for meter_candidate in (3, 4):
-                for phase_candidate in range(meter_candidate):
-                    down = accents[phase_candidate::meter_candidate]
-                    if len(down) >= 4:
-                        score = (down.mean() - accents.mean()) / max(.01, accents.std())
-                        down_scores.append((score + (.12 if meter_candidate == 4 else 0), meter_candidate, phase_candidate))
-            score, meter, phase = max(down_scores, default=(0.0, 4, 0))
-            if score < .3:
+            tempo, frames = librosa.beat.beat_track(onset_envelope=strength, sr=SR, hop_length=HOP)
+            bpm = float(np.atleast_1d(tempo)[0])
+            if bpm <= 0 or len(frames) < 4:
+                bpm = 120.0
+                beats = np.arange(0, duration, 60 / bpm)
                 meter, phase = 4, 0
-        starts = beats[phase::meter]
-    bars = sorted({0.0, *[round(float(t), 3) for t in starts if 0.025 < t < duration - 0.025], round(duration, 3)})
+            else:
+                beats = librosa.frames_to_time(frames, sr=SR, hop_length=HOP)
+                accents = strength[np.minimum(frames, len(strength) - 1)]
+                # Preserve the previous uncertain-meter fallback until a labeled evaluation supports another choice.
+                down_scores = []
+                for meter_candidate in (3, 4):
+                    for phase_candidate in range(meter_candidate):
+                        down = accents[phase_candidate::meter_candidate]
+                        if len(down) >= 4:
+                            score = (down.mean() - accents.mean()) / max(.01, accents.std())
+                            down_scores.append((score + (.12 if meter_candidate == 4 else 0), meter_candidate, phase_candidate))
+                score, meter, phase = max(down_scores, default=(0.0, 4, 0))
+                if score < .3:
+                    meter, phase = 4, 0
+            starts = beats[phase::meter]
+        bars = sorted({0.0, *[round(float(t), 3) for t in starts if 0.025 < t < duration - 0.025], round(duration, 3)})
     guitar_onsets = detect_onsets(guitar)
     drum_onsets = detect_onsets(percussion)
     patterns = []

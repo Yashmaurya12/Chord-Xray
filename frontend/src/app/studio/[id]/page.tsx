@@ -15,6 +15,7 @@ import { ChordLibrary } from "@/components/ChordLibrary";
 import { ChordProgression, simplifyChord, StudioSwitch } from "@/components/ChordProgression";
 import { TabEditor } from "@/components/TabEditor";
 import { PracticeLoop } from "@/components/PracticeLoop";
+import { BeatGridEditor } from "@/components/BeatGridEditor";
 import { PlayAlong } from "@/components/PlayAlong";
 import { NeckVisualizer } from "@/components/NeckVisualizer";
 import {
@@ -758,22 +759,28 @@ function StudioSession({ trackId }: { trackId: string }) {
               }));
             }}
           />);
-          return <PlayAlong key={trackId} trackId={trackId} title={analysis.meta.title}
-            duration={analysis.meta.duration_sec} chords={transposedChords} activeIndex={activeIndex}
-            time={currentTimeSec} playing={isPlaying} bpm={analysis.meta.bpm * playbackRate}
-            capo={capo} simplify={simplify} onSeek={handleSeek}
-            onViewChange={() => setPracticeChord(null)}
-            practice={<PracticeLoop trackId={trackId} chords={soundingChords} bpm={analysis.meta.bpm}
-              meter={analysis.meta.time_signature} beats={analysis.beats} duration={analysis.meta.duration_sec}
-              arrangement={analysis.arrangement} boundaries={analysis.arrangement?.change_boundaries ?? analysis.bar_boundaries}
-              transpose={transposeSemitones} capo={capo} time={currentTimeSec} playing={isPlaying}
-              detail={detail} onCapo={setCapo} onTranspose={changeTranspose}
-              onPreviewChord={setPracticeChord} onSeek={(time, chord) => { setPracticeChord(chord ?? null); handleSeek(time); }}
-              onLoop={(startSec, endSec) => {
-                handleSeek(startSec);
-                updateLoop({ startSec, endSec, enabled: true });
-              }} />}
-            grid={detail} />;
+          return <>
+            {trackId !== "demo" && <BeatGridEditor trackId={trackId} analysis={analysis}
+              onSaved={(updated) => { setAnalysis(updated); setCorrections({}); }} />}
+            <PlayAlong key={trackId} trackId={trackId} title={analysis.meta.title}
+              duration={analysis.meta.duration_sec} chords={transposedChords} activeIndex={activeIndex}
+              time={currentTimeSec} playing={isPlaying} bpm={analysis.meta.bpm * playbackRate}
+              capo={capo} simplify={simplify} onSeek={handleSeek}
+              onViewChange={() => setPracticeChord(null)}
+              practice={<PracticeLoop trackId={trackId} chords={soundingChords} bpm={analysis.meta.bpm}
+                meter={analysis.meta.time_signature} beats={analysis.beats} duration={analysis.meta.duration_sec}
+                keyEstimate={analysis.meta.key} chromaKey={analysis.meta.chroma_key}
+                chordKey={analysis.meta.chord_key} keySource={analysis.meta.key_source}
+                arrangement={analysis.arrangement} boundaries={analysis.arrangement?.change_boundaries ?? analysis.bar_boundaries}
+                transpose={transposeSemitones} capo={capo} time={currentTimeSec} playing={isPlaying}
+                detail={detail} onCapo={setCapo} onTranspose={changeTranspose}
+                onPreviewChord={setPracticeChord} onSeek={(time, chord) => { setPracticeChord(chord ?? null); handleSeek(time); }}
+                onLoop={(startSec, endSec) => {
+                  handleSeek(startSec);
+                  updateLoop({ startSec, endSec, enabled: true });
+                }} />}
+              grid={detail} />
+          </>;
         })()}
 
         {analysis && <ChartCheck key={trackId} title={analysis.meta.title} chords={analysis.chords} onSeek={handleSeek} />}

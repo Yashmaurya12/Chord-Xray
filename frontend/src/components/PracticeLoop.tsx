@@ -11,9 +11,12 @@ type Arrangement = NonNullable<TrackAnalysis["arrangement"]>;
 
 export function PracticeLoop({
   trackId, chords, bpm, meter, beats, duration, arrangement, boundaries = [], transpose,
-  capo, time, playing, detail, onLoop, onCapo, onSeek, onTranspose, onPreviewChord,
+  capo, time, playing, detail, keyEstimate, chromaKey, chordKey, keySource,
+  onLoop, onCapo, onSeek, onTranspose, onPreviewChord,
 }: {
   trackId: string; chords: ChordEvent[]; bpm: number; meter: string; beats: number[]; duration: number;
+  keyEstimate?: string | null; chromaKey?: string | null; chordKey?: string | null;
+  keySource?: "chroma" | "chords" | "chroma+chords" | null;
   arrangement?: Arrangement | null; boundaries?: number[]; transpose: number; capo: number;
   time: number; playing: boolean; detail: ReactNode;
   onLoop: (start: number, end: number) => void; onCapo: (fret: number) => void;
@@ -134,7 +137,10 @@ export function PracticeLoop({
         onClick={() => { onPreviewChord(null); setOriginal(!original); }}>{original ? "Original" : "Simplified"}</button>
     </header>
     <div className="chord-sheet-meta text-sm">
-      <span>Key <strong>{!transpose && cached ? cached.key : estimateKey(chords)}</strong></span>
+      <span title={keySource ? `Chroma: ${chromaKey ?? "unknown"}; chord-derived: ${chordKey ?? "unknown"}` : undefined}>
+        Key <strong>{!transpose ? cached?.key ?? keyEstimate ?? estimateKey(chords) : estimateKey(chords)}</strong>
+        {keySource && <small className="ml-1 opacity-70">({keySource === "chroma+chords" ? "chroma + chord agreement" : `${keySource}-derived`})</small>}
+      </span>
       <span>{bpm.toFixed(1)} BPM</span>
       <span title={cached?.notes}>Fit <strong>{Math.round((cached?.confidence ?? result.confidence) * 100)}%</strong></span>
       {!original && <>
@@ -152,10 +158,18 @@ export function PracticeLoop({
       {cached?.sections.length ? <>
         <div className="grid gap-3">{cached.sections.map((section, index) => {
           const sectionRange = cached.section_ranges?.[index];
-          const start = sectionRange?.[0] ?? cached.section_occurrences?.[index]?.[0] ?? cacheStart;
-          const length = sectionRange ? sectionRange[1] - sectionRange[0] : section.loop_length_bars ?? section.progression.length;
+          const start = cached.section_occurrences?.[index]?.[0] ?? sectionRange?.[0] ?? cacheStart;
+          const length = section.loop_length_bars ?? section.progression.length;
           const startSec = boundaries[start], endSec = boundaries[start + length];
           const confidence = section.repeat_fit ?? section.confidence ?? 0;
+          const activeSection = playing && startSec !== undefined && endSec !== undefined && time >= startSec && time < endSec;
+          const sectionBar = activeSection
+            ? Math.min(length - 1, boundaries.findLastIndex((edge) => edge <= time) - start) : -1;
+          const sectionBarStart = sectionBar >= 0 ? boundaries[start + sectionBar] : 0;
+          const sectionBarEnd = sectionBar >= 0 ? boundaries[start + sectionBar + 1] : 0;
+          const sectionPhase = sectionBar >= 0 && sectionBarEnd > sectionBarStart
+            ? Math.min(pattern.length - 1, Math.floor((time - sectionBarStart) * pattern.length /
+              (sectionBarEnd - sectionBarStart))) : -1;
           return <article key={section.name} className="space-y-3 rounded-xl border border-[#51483e] bg-[#171513] p-4">
             <header className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2"><h3 className="text-lg font-semibold">{section.name}</h3>
@@ -169,7 +183,7 @@ export function PracticeLoop({
               return <div key={`${bar}-${chord}`} className="chord-cell text-center"><strong>{chord}</strong><span>| {bar + 1} |</span></div>;
             })}</div>
             <div className="flex flex-wrap gap-2" role="group" aria-label={`${section.name} strumming pattern`}>
-              {pattern.map((value, slotIndex) => <span key={slotIndex} className="playalong-stroke min-w-8" data-active={phase === slotIndex}>
+              {pattern.map((value, slotIndex) => <span key={slotIndex} className="playalong-stroke min-w-8" data-active={sectionPhase === slotIndex}>
                 <strong>{value === "D" ? "↓" : value === "U" ? "↑" : value === "x" ? "×" : "·"}</strong>
                 <span>{slotIndex % 2 ? "&" : slotIndex / 2 + 1}</span>
               </span>)}

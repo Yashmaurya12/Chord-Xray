@@ -1,4 +1,5 @@
 import json
+import logging
 import re
 import subprocess
 import time
@@ -11,12 +12,17 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
 from app.config import configure_device, dependency_status, settings
-from app.schemas.track import IngestResponse, JobStatus, JobStatusResponse, TrackAnalysis, Vocabulary
+from app.schemas.track import (BeatGridCorrection, IngestResponse, JobStatus,
+                               JobStatusResponse, TrackAnalysis, Vocabulary)
+from app.services.music_analysis import analyze_stems
+from app.services.guitar_tabs import GUITAR_TUNING, playable_voicing
 from app.services.arrangement import refresh_cached_arrangement
 from app.services.ingest import ingest_upload, ingest_youtube, search_youtube
 from app.services.model_setup import get_prefetch_status, start_prefetch
 from app.storage_manager import delete_track, evict_cache, list_storage
 from app.worker import AnalysisQueueFull, active_track_ids, analysis_path_for, cancel_job, enqueue_track_job, get_job, recover_jobs
+
+logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -124,6 +130,77 @@ def reanalyze(track_id: str, vocabulary: Vocabulary | None = None):
     if not wav_path.is_file():
         raise HTTPException(status_code=404, detail="Original audio is unavailable")
     return schedule_analysis(track_id, wav_path, track.meta.title, refresh=True, vocabulary=vocabulary)
+
+
+@app.post("/api/tracks/{track_id}/beat-grid", response_model=TrackAnalysis)
+def correct_beat_grid(track_id: str, correction: BeatGridCorrection):
+    """Rebuild chords, sections, and strumming from cached stems and a corrected grid."""
+    from math import isfinite
+
+    track_id = checked_track_id(track_id)
+    if track_id in active_track_ids():
+        raise HTTPException(status_code=409, detail="Wait for the current analysis job to finish")
+    path = analysis_path_for(track_id)
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Track analysis not found")
+    cache_dir = settings.cache_dir / track_id
+    stem_dir = cache_dir / "stems"
+    source = cache_dir / "source.wav"
+    guitar_name = "guitar" if (stem_dir / "guitar.mp3").is_file() else "other"
+    stems = {name: stem_dir / f"{filename}.mp3" for name, filename in (
+        ("guitar", guitar_name), ("bass", "bass"), ("drums", "drums"))}
+    missing = [name for name, stem in stems.items() if not stem.is_file()]
+    if missing:
+        raise HTTPException(status_code=404, detail=f"Cached stems unavailable: {', '.join(missing)}")
+
+    current = TrackAnalysis.model_validate_json(path.read_text(encoding="utf-8"))
+    beats = correction.beats
+    duration = current.meta.duration_sec
+    if (correction.beat_one_index >= len(beats)
+            or any(not isfinite(beat) or beat < 0 or beat >= duration for beat in beats)
+            or any(right - left < .2 for left, right in zip(beats, beats[1:]))):
+        raise HTTPException(status_code=422, detail="Beat times must be ordered, in range, and at least 0.2 seconds apart")
+    first_beat = correction.beat_one_index
+    bars = sorted({0.0, duration, *[
+        round(beat, 3) for index, beat in enumerate(beats)
+        if (index - first_beat) % correction.meter == 0 and 0 < beat < duration
+    ]})
+    if len(bars) < 3:
+        raise HTTPException(status_code=422, detail="The selected meter and beat 1 do not produce at least two bars")
+
+    try:
+        result = analyze_stems(
+            stems, current.meta.vocabulary or settings.chord_vocabulary,
+            source_audio_path=source if source.is_file() else None,
+            grid_override={"beats": beats, "bars": bars, "meter": correction.meter},
+        )
+    except Exception as exc:
+        logger.exception("beat_grid_correction_failed track_id=%s", track_id)
+        raise HTTPException(status_code=422, detail="Could not rebuild analysis from the corrected beat grid") from exc
+
+    duration, rhythm, cents, key, chords, arrangement, key_details = result
+    tuning = tuple(GUITAR_TUNING[string] for string in range(6, 0, -1))
+    chords = [chord.model_copy(update={"fingering_frets": list(playable_voicing(
+        chord.symbol, tuning, tuple(chord.fingering_frets)))}) for chord in chords]
+    updated = current.model_copy(update={
+        "meta": current.meta.model_copy(update={
+            "duration_sec": duration, "bpm": rhythm.bpm, "time_signature": f"{rhythm.meter}/4",
+            "suggested_capo": arrangement["capo"], "key": key, "reference_cents": cents,
+            "chroma_key": key_details["chroma_key"], "chord_key": key_details["chord_key"],
+            "key_source": key_details["key_source"], "chord_key_fit": key_details["chord_key_fit"],
+        }),
+        "beats": rhythm.beats,
+        "bar_boundaries": rhythm.bars,
+        "chords": chords,
+        "arrangement": arrangement,
+    })
+    temporary = path.with_suffix(".grid.tmp")
+    try:
+        temporary.write_text(updated.model_dump_json(indent=2), encoding="utf-8")
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return updated
 
 
 @app.get("/api/jobs/{job_id}", response_model=JobStatusResponse)

@@ -245,6 +245,47 @@ def build_arrangement(events, rhythm, key, section_features=None, section_energy
         section_patterns.append((title, selected.symbols, start_slots, fit,
                                  fit < .42 or len(selected.starts) < 2))
         section_bar_ranges.append((left, right))
+    # Repeat voting favors common bars, so it can erase a valid two-bar chord
+    # event from a section's practice view. Preserve such locally supported
+    # phrases as explicit low-confidence alternatives; never rewrite the
+    # decoded timeline or promote them to the globally repeated loop.
+    represented = {chord for _, progression, _, _, _ in section_patterns for chord in progression}
+    bar_duration = float(np.median(np.diff(rhythm.bars))) if len(rhythm.bars) > 2 else 0.0
+    for section_index, (left, right) in enumerate(section_ranges_found):
+        region = simple[left:right]
+        section_chords = {chord for chord in region if chord}
+        missing = section_chords - represented
+        for chord in sorted(missing):
+            pair_starts = [offset for offset in range(len(region) - 1)
+                           if region[offset] == chord and region[offset + 1] == chord]
+            if not pair_starts:
+                support = [(max(0.0, min(event.end_sec, rhythm.bars[-1]) - max(event.start_sec, rhythm.bars[0])),
+                            event.confidence)
+                           for event in events if event.symbol == chord]
+                supported_seconds = sum(duration for duration, _ in support)
+                mean_confidence = (sum(duration * confidence for duration, confidence in support)
+                                   / max(supported_seconds, 1e-12))
+                if supported_seconds >= max(.75 * bar_duration, 1.5 * 60 / rhythm.bpm) and mean_confidence >= .45:
+                    pair_starts = [offset for offset, slot in enumerate(region) if slot == chord]
+            if not pair_starts:
+                continue
+            period = 4 if len(region) >= 4 else 2
+            phrases = []
+            for pair_start in pair_starts:
+                first_start = max(0, pair_start - period + 2)
+                last_start = min(pair_start, len(region) - period)
+                for start in range(first_start, last_start + 1):
+                    phrase = region[start:start + period]
+                    if (len(phrase) == period and all(phrase) and chord in phrase
+                            and len(set(phrase)) <= 5):
+                        phrases.append((sum(item == chord for item in phrase), -start, phrase, start))
+            if not phrases:
+                continue
+            _, _, phrase, phrase_start = max(phrases)
+            title = f"{names[min(section_index, len(names) - 1)]} alternate"
+            section_patterns.append((title, phrase, [left + phrase_start], 0.0, True))
+            section_bar_ranges.append((left + phrase_start, left + phrase_start + period))
+            represented.update(phrase)
     # De-duplicate repeated section shapes while keeping the strongest evidence.
     unique_patterns = {}
     for title, progression, occurrences, fit, low in section_patterns:

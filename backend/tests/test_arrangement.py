@@ -66,6 +66,23 @@ def test_arrangement_surfaces_low_confidence_playable_section():
     assert result["sections"][0]["low_confidence"]
 
 
+def test_arrangement_keeps_supported_chord_omitted_by_repeat_vote():
+    from app.services.arrangement import build_arrangement
+    slots = ["Am", "F", "C", "G"] * 2 + ["Am", "F", "Bbm", "G"] + ["Am", "F", "C", "G"] * 2
+    events = [SimpleNamespace(start_sec=i * 2, end_sec=(i + 1) * 2,
+                              symbol=chord, confidence=.9) for i, chord in enumerate(slots)]
+    rhythm = SimpleNamespace(bpm=120, meter=4, beats=list(np.arange(0, len(slots) * 2 + .1, .5)),
+                             bars=list(np.arange(0, len(slots) * 2 + .1, 2)),
+                             pattern="D - D U - U D U", pattern_confidence=.6)
+    result = build_arrangement(events, rhythm, "A minor")
+    suggested = next(section for section in result["sections"] if "Bbm" in section["progression"])
+    index = result["sections"].index(suggested)
+    assert suggested["low_confidence"]
+    assert "Bbm" in suggested["progression"]
+    assert result["section_occurrences"][index]
+    assert result["section_ranges"][index][1] - result["section_ranges"][index][0] == 4
+
+
 def test_strum_classifier_marks_x_and_rests():
     from app.services.rhythm import classify_strum_slots
     assert classify_strum_slots([1, 0, 1, 0], [.2, 0, .01, 0], meter=2) == ["D", "-", "x", "-"]

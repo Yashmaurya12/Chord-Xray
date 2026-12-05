@@ -234,8 +234,9 @@ def _run_pipeline(job_id: str) -> None:
 
         stage_started = time.perf_counter()
         _update_job(job_id, progress=45.0, stage="analyzing_beats_and_chords")
-        duration_sec, rhythm, cents, key, chords, arrangement, _ = analyze_stems(
-            stems, vocabulary, settings.arrangement_review_url, settings.arrangement_review_token)
+        duration_sec, rhythm, cents, key, chords, arrangement, key_details = analyze_stems(
+            stems, vocabulary, settings.arrangement_review_url, settings.arrangement_review_token,
+            source_audio_path=wav_path)
         tuning = tuple(GUITAR_TUNING[string] for string in range(6, 0, -1))
         chords = [chord.model_copy(update={"fingering_frets": list(playable_voicing(
             chord.symbol, tuning, tuple(chord.fingering_frets)))}) for chord in chords]
@@ -247,7 +248,10 @@ def _run_pipeline(job_id: str) -> None:
             track_id=track_id,
             meta=TrackMeta(title=title, duration_sec=duration_sec, sample_rate=settings.sample_rate,
                            bpm=rhythm.bpm, time_signature=f"{rhythm.meter}/4",
-                           suggested_capo=arrangement["capo"], key=key, reference_cents=cents,
+                           suggested_capo=arrangement["capo"], key=key,
+                           chroma_key=key_details["chroma_key"], chord_key=key_details["chord_key"],
+                           key_source=key_details["key_source"], chord_key_fit=key_details["chord_key_fit"],
+                           reference_cents=cents,
                            vocabulary=vocabulary, isolated_guitar="guitar" in stems),
             stems=StemUrls(vocals=f"/api/tracks/{track_id}/stems/vocals.mp3",
                            guitar=f"/api/tracks/{track_id}/stems/{guitar_path.name}",
@@ -296,6 +300,10 @@ def _run_pipeline(job_id: str) -> None:
                 time_signature=f"{rhythm.meter}/4",
                 suggested_capo=arrangement["capo"],
                 key=key,
+                chroma_key=key_details["chroma_key"],
+                chord_key=key_details["chord_key"],
+                key_source=key_details["key_source"],
+                chord_key_fit=key_details["chord_key_fit"],
                 reference_cents=cents,
                 tuning_hint=infer_tuning(guitar_verified),
                 tuning=tuning_name,
