@@ -19,6 +19,7 @@ from app.schemas.track import (
     Vocabulary,
 )
 from app.storage_manager import evict_cache, write_base_provenance
+from app.services.feature_bundle import write_feature_bundle
 from app.services.edit_overlay import invalidate_derived_cache
 from app.services.music_analysis import analyze_stems
 from app.services.guitar_tabs import (assign_guitar_tab, detect_bass_strings, detect_guitar_tuning,
@@ -235,9 +236,10 @@ def _run_pipeline(job_id: str) -> None:
 
         stage_started = time.perf_counter()
         _update_job(job_id, progress=45.0, stage="analyzing_beats_and_chords")
+        feature_bundle = {}
         duration_sec, rhythm, cents, key, chords, arrangement, key_details = analyze_stems(
             stems, vocabulary, settings.arrangement_review_url, settings.arrangement_review_token,
-            source_audio_path=wav_path)
+            source_audio_path=wav_path, audio_hash=track_id, feature_bundle_out=feature_bundle)
         tuning = tuple(GUITAR_TUNING[string] for string in range(6, 0, -1))
         chords = [chord.model_copy(update={"fingering_frets": list(playable_voicing(
             chord.symbol, tuning, tuple(chord.fingering_frets)))}) for chord in chords]
@@ -335,6 +337,11 @@ def _run_pipeline(job_id: str) -> None:
         temporary = out_path.with_suffix(".tmp")
         temporary.write_text(analysis.model_dump_json(indent=2), encoding="utf-8")
         temporary.replace(out_path)
+        if feature_bundle:
+            try:
+                write_feature_bundle(track_dir, feature_bundle)
+            except (OSError, ValueError) as exc:
+                logger.warning("feature_bundle_write_failed track_id=%s reason=%s", track_id, exc)
         write_base_provenance(out_path.parent)
         invalidate_derived_cache(track_id)
 

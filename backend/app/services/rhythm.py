@@ -25,6 +25,7 @@ class Rhythm:
     slot_strengths: list[float] | None = None
     slot_chroma: list[float] | None = None
     tracker: str = "librosa"
+    onset_strengths: list[float] | None = None
 
 
 @lru_cache(maxsize=2)
@@ -110,9 +111,15 @@ def estimate_reference_cents(guitar: np.ndarray) -> float:
 
 
 def detect_onsets(audio: np.ndarray) -> np.ndarray:
+    return detect_onsets_with_strength(audio)[0]
+
+
+def detect_onsets_with_strength(audio: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     envelope = librosa.onset.onset_strength(y=audio, sr=SR, hop_length=HOP)
     frames = librosa.onset.onset_detect(onset_envelope=envelope, sr=SR, hop_length=HOP)
-    return librosa.frames_to_time(frames, sr=SR, hop_length=HOP)
+    times = librosa.frames_to_time(frames, sr=SR, hop_length=HOP)
+    values = envelope[np.minimum(frames, max(0, len(envelope) - 1))] if len(envelope) else np.zeros(len(frames))
+    return times, np.asarray(values, dtype=float)
 
 
 def classify_strum_slots(strengths, chroma_strength, meter=4):
@@ -123,7 +130,8 @@ def classify_strum_slots(strengths, chroma_strength, meter=4):
 
 
 def track_rhythm(drums: np.ndarray, guitar: np.ndarray, duration: float,
-                 tracker_name: str | None = None, grid_override: dict | None = None) -> Rhythm:
+                 tracker_name: str | None = None, grid_override: dict | None = None,
+                 guitar_onset_features: tuple[list[float], list[float]] | None = None) -> Rhythm:
     percussion = drums if np.max(np.abs(drums), initial=0) > 1e-4 else guitar
     strength = librosa.onset.onset_strength(y=percussion, sr=SR, hop_length=HOP)
     requested_tracker = (tracker_name or settings.beat_tracker).lower()
@@ -174,7 +182,13 @@ def track_rhythm(drums: np.ndarray, guitar: np.ndarray, duration: float,
                     meter, phase = 4, 0
             starts = beats[phase::meter]
         bars = sorted({0.0, *[round(float(t), 3) for t in starts if 0.025 < t < duration - 0.025], round(duration, 3)})
-    guitar_onsets = detect_onsets(guitar)
+    if guitar_onset_features is None:
+        guitar_onsets, guitar_onset_strengths = detect_onsets_with_strength(guitar)
+    else:
+        guitar_onsets = np.asarray(guitar_onset_features[0], dtype=float)
+        guitar_onset_strengths = np.asarray(guitar_onset_features[1], dtype=float)
+        if len(guitar_onsets) != len(guitar_onset_strengths):
+            raise ValueError("Cached guitar onset times and strengths must have matching lengths")
     drum_onsets = detect_onsets(percussion)
     patterns = []
     slot_observations = []
@@ -221,4 +235,5 @@ def track_rhythm(drums: np.ndarray, guitar: np.ndarray, duration: float,
         chroma_strength = np.zeros(2 * meter)
     return Rhythm(round(bpm, 1), np.asarray(beats).round(3).tolist(), bars, meter,
                   guitar_onsets.round(4).tolist(), pattern, round(confidence, 3),
-                  strengths.tolist(), chroma_strength.tolist(), selected_tracker)
+                  strengths.tolist(), chroma_strength.tolist(), selected_tracker,
+                  np.round(guitar_onset_strengths, 6).tolist())

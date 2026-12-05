@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import math
 import os
 import re
@@ -16,11 +17,13 @@ from app.schemas.edits import EditOperation
 from app.schemas.track import NoteEvent, TrackAnalysis
 from app.services.guitar_tabs import GUITAR_TUNING, playable_voicing
 from app.services.music_analysis import analyze_stems
+from app.services.feature_bundle import write_feature_bundle
 
 KNOWN_TYPES = {
     "beatGrid.set", "chord.set", "chord.repeatSet", "tab.set", "loop.set",
     "history.undo", "history.redo",
 }
+logger = logging.getLogger(__name__)
 _CHORD = re.compile(r"^(?:[A-G](?:#|b)?(?:m|maj|min|dim|aug|sus2|sus4|add\d+|\d+)*(?:/[A-G](?:#|b)?)?|N\.C\.)$")
 
 
@@ -233,11 +236,17 @@ def _derive(track_id: str, base: TrackAnalysis, operations: list[dict[str, Any]]
         if missing:
             raise FileNotFoundError(f"Cached stems unavailable: {', '.join(missing)}")
         source = cache_dir / "source.wav"
+        feature_bundle = {}
         duration, rhythm, cents, key, chords, arrangement, key_details = analyze_stems(
             stems, base.meta.vocabulary or settings.chord_vocabulary,
             source_audio_path=source if source.is_file() else None,
-            grid_override=grid_override,
+            grid_override=grid_override, audio_hash=track_id, feature_bundle_out=feature_bundle,
         )
+        if feature_bundle:
+            try:
+                write_feature_bundle(cache_dir, feature_bundle)
+            except (OSError, ValueError) as exc:
+                logger.warning("feature_bundle_write_failed track_id=%s reason=%s", track_id, exc)
         tuning = tuple(GUITAR_TUNING[string] for string in range(6, 0, -1))
         chords = [chord.model_copy(update={"fingering_frets": list(playable_voicing(
             chord.symbol, tuning, tuple(chord.fingering_frets)))}) for chord in chords]

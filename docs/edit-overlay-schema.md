@@ -35,6 +35,12 @@ The bar review uses calibrated confidence only when every chord event contributi
 
 After reanalysis, resolve effective `beatGrid.set` operations first and build a derived beat grid. Resolve chord, tab, and loop operations against that derived analysis afterward. An anchor uses the nearest matching event only within `toleranceBeats`, defaulting to half a beat (`30 / BPM` seconds). A match at the original time is `applied`; a match shifted within tolerance is `applied-shifted`; no match is `unresolved`; a later edit replacing the same target is `superseded`. Unresolved operations stay in the log and are listed for the user. They are never discarded or moved to another event.
 
+Tab `NoteEvent` timestamps remain audio seconds and are not moved when a beat grid changes. The fretboard and tab editor compare those times with the audio playhead. Strumming uses guitar onset times folded onto the active beat/bar grid, so a grid edit rebuilds strumming from the cached stems and recomputes its bar slots.
+
+## Rebuildable feature bundle
+
+Downstream analysis stores `features/v1/<featureKey>.json` beside the immutable analysis. Version 1 contains beat-synchronous chroma, bar chroma and energy, and guitar onset times and strengths. Its key includes the audio hash, canonical grid fingerprint, and guitar-stem content hash. Writes are atomic. A missing, invalid, or stale bundle is recomputed from the cached stems; the audio is not separated again. Feature files stay inside the track cache directory, so normal size/age eviction and track deletion remove them with the analysis.
+
 ## IndexedDB, concurrency, and migration
 
 The browser database is `chord-xray-edit-overlay`, IndexedDB schema version 1. A `tracks` object store is keyed by `audioHash`; each record contains the track document and migration report. Appends run in a read/write transaction against the latest record, optionally checking an expected revision. Successful writes broadcast the new revision to other tabs. The log is append-only.
@@ -47,6 +53,6 @@ Exports are JSON for one `audioHash`. Import accepts at most 2 MiB and 10,000 op
 
 ## Backend derivation and legacy bases
 
-`POST /api/tracks/{trackId}/derive` accepts the versioned document, verifies `audioHash`, resolves the effective operation log, and returns `{analysis, cacheKey, effectiveOperationsHash, resolutions, warnings}`. It never overwrites `analysis.json`. Derived JSON is written atomically under the track's `derived/` directory and can be deleted and rebuilt. Cache eviction removes derived results with their track; feature bundles added later are also evictable.
+`POST /api/tracks/{trackId}/derive` accepts the versioned document, verifies `audioHash`, resolves the effective operation log, and returns `{analysis, cacheKey, effectiveOperationsHash, resolutions, warnings}`. It never overwrites `analysis.json`. Derived JSON is written atomically under the track's `derived/` directory and can be deleted and rebuilt. Cache eviction removes derived results and feature bundles with their track.
 
 Existing analyses without provenance receive a separate `base-provenance.json` marker with `kind: "legacy-base"` and `gridEditHistory: "unknown"`. This marker does not alter the cached analysis. New worker analyses receive `kind: "base-v1"`.
