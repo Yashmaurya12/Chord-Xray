@@ -20,6 +20,7 @@ import { TabEditor } from "@/components/TabEditor";
 import { PracticeLoop } from "@/components/PracticeLoop";
 import { BeatGridEditor } from "@/components/BeatGridEditor";
 import { EditTransfer } from "@/components/EditTransfer";
+import { EditHistory } from "@/components/EditHistory";
 import { PlayAlong } from "@/components/PlayAlong";
 import { NeckVisualizer } from "@/components/NeckVisualizer";
 import {
@@ -114,6 +115,7 @@ function StudioSession({ trackId }: { trackId: string }) {
   const [savedLoops, setSavedLoops] = useState<LoopRegion[]>([]);
   const [editDocument, setEditDocument] = useState<TrackEditDocument | null>(null);
   const [editResolutions, setEditResolutions] = useState<EditResolution[]>([]);
+  const [historyBusy, setHistoryBusy] = useState(false);
   const [restored, setRestored] = useState(false);
   const countRef = useRef<AbortController | null>(null);
   const sessionKey = "chord-xray:practice:" + trackId;
@@ -511,6 +513,40 @@ function StudioSession({ trackId }: { trackId: string }) {
     }
   }, [trackId]);
 
+  const rebuildFromEdits = useCallback(async (document: TrackEditDocument) => {
+    setEditDocument(document);
+    const response = await fetch(`${API_URL}/api/tracks/${trackId}/derive`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ schemaVersion: 1, audioHash: trackId,
+        revision: document.revision, operations: document.operations }),
+    });
+    if (!response.ok) throw new Error("Saved edits are kept, but the edited analysis could not be rebuilt.");
+    const derived = await response.json() as { analysis: TrackAnalysis; resolutions: EditResolution[] };
+    setAnalysis(derived.analysis);
+    setCorrections({});
+    setTabEdits({});
+    setEditResolutions(derived.resolutions);
+    const projected = projectEditsToLegacyView(document, derived.analysis);
+    if (projected.loop) setLoop(projected.loop);
+    setSavedLoops(projected.savedLoops);
+  }, [trackId]);
+
+  const handleHistoryAction = useCallback(async (type: "history.undo" | "history.redo", targetId: string) => {
+    if (!editDocument || historyBusy) return;
+    setHistoryBusy(true);
+    try {
+      const payload = type === "history.undo" ? { targetGroupId: targetId } : { targetUndoOpId: targetId };
+      const next = await appendEditGroup(trackId, [{ type, payload }], { expectedRevision: editDocument.revision });
+      await rebuildFromEdits(next);
+      setPracticeMessage(type === "history.undo" ? "Edit undone." : "Edit redone.");
+    } catch (error) {
+      setPracticeMessage(error instanceof Error ? error.message : "Edit history could not be updated.");
+      void readTrackEdits(trackId).then(setEditDocument);
+    } finally {
+      setHistoryBusy(false);
+    }
+  }, [editDocument, historyBusy, trackId, rebuildFromEdits]);
+
   const handleMixerChange = useCallback((next: MixerMap) => {
     setMixer(next);
     engineRef.current?.updateMixer(next);
@@ -853,30 +889,13 @@ function StudioSession({ trackId }: { trackId: string }) {
                 setEditResolutions(resolutions as EditResolution[]);
                 void readTrackEdits(trackId).then(setEditDocument);
               }} />}
+            {trackId !== "demo" && editDocument && <EditHistory document={editDocument} busy={historyBusy}
+              onUndo={(groupId) => void handleHistoryAction("history.undo", groupId)}
+              onRedo={(undoOpId) => void handleHistoryAction("history.redo", undoOpId)} />}
             {trackId !== "demo" && <EditTransfer trackId={trackId} document={editDocument}
               resolutions={editResolutions} onImported={async (document) => {
-              setEditDocument(document);
-              setEditResolutions(foldEffectiveOperations(document.operations).map((operation) => ({
-                opId: operation.opId, groupId: operation.groupId, status: "unresolved" as const,
-                message: "Checking this time anchor against the current analysis.",
-              })));
-              const projected = projectEditsToLegacyView(document, analysis);
-              setCorrections(projected.corrections);
-              setTabEdits(projected.tabEdits);
-              if (projected.loop) setLoop(projected.loop);
-              setSavedLoops(projected.savedLoops);
               try {
-                const response = await fetch(`${API_URL}/api/tracks/${trackId}/derive`, {
-                  method: "POST", headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({ schemaVersion: 1, audioHash: trackId,
-                    revision: document.revision, operations: document.operations }),
-                });
-                if (!response.ok) throw new Error("Imported edits are saved, but the derived view could not be rebuilt.");
-                const derived = await response.json() as { analysis: TrackAnalysis; resolutions: EditResolution[] };
-                setAnalysis(derived.analysis);
-                setCorrections({});
-                setTabEdits({});
-                setEditResolutions(derived.resolutions);
+                await rebuildFromEdits(document);
               } catch (error) {
                 setPracticeMessage(error instanceof Error ? error.message : "Imported edits are saved; rebuild failed.");
               }

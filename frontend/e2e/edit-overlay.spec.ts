@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { foldEffectiveOperations, importTrackEdits } from "../src/lib/editOverlay";
+import { editHistoryState, foldEffectiveOperations, importTrackEdits } from "../src/lib/editOverlay";
 
 test("append-only undo and redo fold restores the whole edit group", () => {
   const operations = [
@@ -14,9 +14,71 @@ test("append-only undo and redo fold restores the whole edit group", () => {
   expect(foldEffectiveOperations([...operations.slice(0, 3)] as never)).toEqual([]);
 });
 
+test("history exposes the latest undo group and clears redo after a new edit", () => {
+  const operations = [
+    { opId: "chord-1", groupId: "edit-group", type: "chord.set", createdAt: "1", payload: { symbol: "C" } },
+    { opId: "undo-1", groupId: "history-1", type: "history.undo", createdAt: "2", payload: { targetGroupId: "edit-group" } },
+  ] as const;
+  const state = editHistoryState([...operations] as never);
+  expect(state.undoGroupId).toBeUndefined();
+  expect(state.redoUndoOpId).toBe("undo-1");
+  expect(state.entries[0]).toMatchObject({ groupId: "edit-group", active: false });
+
+  const afterNewEdit = editHistoryState([...operations,
+    { opId: "loop-1", groupId: "loop-group", type: "loop.set", createdAt: "3", payload: { enabled: true } },
+  ] as never);
+  expect(afterNewEdit.undoGroupId).toBe("loop-group");
+  expect(afterNewEdit.redoUndoOpId).toBeUndefined();
+});
+
 test("edit import rejects a mismatched audio hash", async () => {
   const file = JSON.stringify({ schemaVersion: 1, audioHash: "b".repeat(64), revision: 0, operations: [] });
   await expect(importTrackEdits(file, "a".repeat(64))).rejects.toThrow("does not match this track");
+});
+
+test("undo operation remains saved after a browser reload", async ({ page }) => {
+  await page.goto("/studio/demo");
+  const audioHash = "reload-history-test";
+  await page.evaluate(async (hash) => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open("chord-xray-edit-overlay", 1);
+      request.onupgradeneeded = () => {
+        if (!request.result.objectStoreNames.contains("tracks")) request.result.createObjectStore("tracks", { keyPath: "audioHash" });
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction("tracks", "readwrite");
+      tx.objectStore("tracks").put({ schemaVersion: 1, audioHash: hash, revision: 2, legacyUnapplied: [], operations: [
+        { opId: "edit-1", groupId: "edit-group", type: "chord.set", createdAt: "1", payload: { symbol: "C" } },
+        { opId: "undo-1", groupId: "undo-group", type: "history.undo", createdAt: "2", payload: { targetGroupId: "edit-group" } },
+      ] });
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error);
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  }, audioHash);
+
+  await page.reload();
+  const operations = await page.evaluate(async (hash) => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open("chord-xray-edit-overlay", 1);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const record = await new Promise<{ operations: unknown[] }>((resolve, reject) => {
+      const tx = db.transaction("tracks", "readonly");
+      const request = tx.objectStore("tracks").get(hash);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    db.close();
+    return record.operations;
+  }, audioHash);
+  expect(operations.map((operation) => (operation as { opId: string }).opId)).toEqual(["edit-1", "undo-1"]);
+  expect(foldEffectiveOperations(operations as never)).toEqual([]);
 });
 
 test("two browser tabs append without clobbering the shared edit record", async ({ browser }) => {

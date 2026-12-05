@@ -189,9 +189,11 @@ export function foldEffectiveOperations(operations: EditOperation[]): EditOperat
   const active = new Map<string, boolean>();
   const latestUndo = new Map<string, string>();
   const undoToGroup = new Map<string, string>();
+  const redoStack: string[] = [];
   for (const operation of operations) {
     if (EDIT_TYPES.has(operation.type)) {
       active.set(operation.groupId, active.get(operation.groupId) ?? true);
+      redoStack.length = 0;
       continue;
     }
     if (operation.type === "history.undo") {
@@ -200,6 +202,7 @@ export function foldEffectiveOperations(operations: EditOperation[]): EditOperat
         active.set(target, false);
         latestUndo.set(target, operation.opId);
         undoToGroup.set(operation.opId, target);
+        redoStack.push(operation.opId);
       }
       continue;
     }
@@ -207,14 +210,71 @@ export function foldEffectiveOperations(operations: EditOperation[]): EditOperat
       const undoId = operation.payload.targetUndoOpId;
       if (typeof undoId === "string") {
         const target = undoToGroup.get(undoId);
-        if (target && latestUndo.get(target) === undoId && active.get(target) === false) {
+        if (target && redoStack.at(-1) === undoId && latestUndo.get(target) === undoId && active.get(target) === false) {
           active.set(target, true);
           latestUndo.delete(target);
+          redoStack.pop();
         }
       }
     }
   }
   return operations.filter((operation) => EDIT_TYPES.has(operation.type) && active.get(operation.groupId) !== false);
+}
+
+export interface EditHistoryEntry {
+  groupId: string;
+  label: string;
+  operationCount: number;
+  createdAt: string;
+  active: boolean;
+}
+
+export function editHistoryState(operations: EditOperation[]) {
+  const active = new Map<string, boolean>();
+  const latestUndo = new Map<string, string>();
+  const undoToGroup = new Map<string, string>();
+  const groups = new Map<string, EditHistoryEntry>();
+  const redoStack: string[] = [];
+
+  for (const operation of operations) {
+    if (EDIT_TYPES.has(operation.type)) {
+      active.set(operation.groupId, active.get(operation.groupId) ?? true);
+      redoStack.length = 0;
+      const entry = groups.get(operation.groupId) ?? {
+        groupId: operation.groupId,
+        label: operation.type,
+        operationCount: 0,
+        createdAt: operation.createdAt,
+        active: true,
+      };
+      entry.operationCount += 1;
+      entry.createdAt = operation.createdAt;
+      if (entry.label === operation.type && entry.operationCount > 1) entry.label = "Grouped edit";
+      else if (entry.operationCount === 1) entry.label = operation.type;
+      groups.set(operation.groupId, entry);
+    } else if (operation.type === "history.undo") {
+      const target = operation.payload.targetGroupId;
+      if (typeof target === "string" && active.get(target) === true) {
+        active.set(target, false);
+        latestUndo.set(target, operation.opId);
+        undoToGroup.set(operation.opId, target);
+        redoStack.push(operation.opId);
+      }
+    } else if (operation.type === "history.redo") {
+      const undoId = operation.payload.targetUndoOpId;
+      const target = typeof undoId === "string" ? undoToGroup.get(undoId) : undefined;
+      if (target && redoStack.at(-1) === undoId && latestUndo.get(target) === undoId && active.get(target) === false) {
+        active.set(target, true);
+        latestUndo.delete(target);
+        redoStack.pop();
+      }
+    }
+  }
+
+  for (const [groupId, entry] of groups) entry.active = active.get(groupId) !== false;
+  const entries = [...groups.values()].reverse();
+  const undoGroupId = entries.find((entry) => entry.active)?.groupId;
+  return { entries, undoGroupId, redoUndoOpId: redoStack.at(-1) };
 }
 
 export function exportTrackEdits(document: TrackEditDocument): string {

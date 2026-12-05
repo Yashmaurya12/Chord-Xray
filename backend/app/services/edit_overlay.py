@@ -69,10 +69,12 @@ def effective_operations(raw_ops: list[EditOperation]) -> tuple[list[dict[str, A
     active: dict[str, bool] = {}
     undo_group: dict[str, str] = {}
     undo_to_group: dict[str, str] = {}
+    redo_stack: list[str] = []
     for op in accepted:
         kind, group_id, payload = op["type"], op["groupId"], op["payload"]
         if kind not in ("history.undo", "history.redo"):
             active.setdefault(group_id, True)
+            redo_stack.clear()
             continue
         if kind == "history.undo":
             target = payload.get("targetGroupId")
@@ -80,14 +82,17 @@ def effective_operations(raw_ops: list[EditOperation]) -> tuple[list[dict[str, A
                 active[target] = False
                 undo_group[target] = op["opId"]
                 undo_to_group[op["opId"]] = target
+                redo_stack.append(op["opId"])
             else:
                 warnings.append(f"Ignored undo with no active target: {op['opId']}")
         else:
             undo_id = payload.get("targetUndoOpId")
             target = undo_to_group.get(undo_id) if isinstance(undo_id, str) else None
-            if target is not None and undo_group.get(target) == undo_id and not active.get(target, True):
+            if (target is not None and redo_stack and redo_stack[-1] == undo_id
+                    and undo_group.get(target) == undo_id and not active.get(target, True)):
                 active[target] = True
                 undo_group.pop(target, None)
+                redo_stack.pop()
             else:
                 warnings.append(f"Ignored redo that does not target the latest active undo: {op['opId']}")
     effective = [op for op in accepted if op["type"] not in ("history.undo", "history.redo")

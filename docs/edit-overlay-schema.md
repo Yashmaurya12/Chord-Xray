@@ -25,9 +25,9 @@ Every operation has `opId`, `groupId`, `type`, `createdAt`, optional `anchor`, a
 - `tab.set` anchors a note edit to audio time and stores the note/instrument change.
 - `loop.set` anchors loop start/end to audio time; clearing an active loop is an explicit `{clear: true, enabled: false}` operation.
 - `history.undo` stores `payload.targetGroupId` and makes that whole edit group inactive.
-- `history.redo` stores `payload.targetUndoOpId`; it reactivates that group only when it names the most recent active undo for that group. Both are new log entries. No operation is deleted or rewritten.
+- `history.redo` stores `payload.targetUndoOpId` and reactivates the group for the top unmatched undo. Undo/redo uses a last-in, first-out stack. A new edit clears the redo stack; stale or out-of-order redo entries are ignored with a warning. Both are new log entries. No operation is deleted or rewritten.
 
-The fold reads the log in order. Edit groups start active. An undo makes its target inactive; a valid redo of that undo makes it active again. A later undo can undo the same group again. Operations in an inactive group are not effective, but remain in the log for history and export.
+The fold reads the log in order. Edit groups start active. An undo makes its target inactive; a valid redo of the top unmatched undo makes it active again. A later undo can undo the same group again. Operations in an inactive group are not effective, but remain in the log for history and export.
 
 ## Reanalysis and resolution
 

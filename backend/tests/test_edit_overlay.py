@@ -84,6 +84,52 @@ def test_stale_redo_cannot_reactivate_an_edit_after_a_later_undo():
     assert any("latest active undo" in warning for warning in warnings)
 
 
+def test_redo_is_lifo_and_a_new_edit_clears_the_redo_action():
+    operations = [
+        operation("edit-1", "group-1", "chord.set", {"symbol": "C"}),
+        operation("undo-1", "history-1", "history.undo", {"targetGroupId": "group-1"}),
+        operation("edit-2", "group-2", "tab.set", {"action": "delete", "note": None}, {"startSec": 1}),
+        operation("redo-1", "history-2", "history.redo", {"targetUndoOpId": "undo-1"}),
+    ]
+
+    effective, warnings = edit_overlay.effective_operations(operations)
+
+    assert [item["opId"] for item in effective] == ["edit-2"]
+    assert any("latest active undo" in warning for warning in warnings)
+
+
+def test_multiple_undo_redo_actions_fold_in_stack_order():
+    operations = [
+        operation("edit-1", "group-1", "chord.set", {"symbol": "C"}),
+        operation("edit-2", "group-2", "loop.set", {"enabled": True, "startSec": 1, "endSec": 2}),
+        operation("undo-2", "history-1", "history.undo", {"targetGroupId": "group-2"}),
+        operation("undo-1", "history-2", "history.undo", {"targetGroupId": "group-1"}),
+        operation("redo-1", "history-3", "history.redo", {"targetUndoOpId": "undo-1"}),
+        operation("redo-2", "history-4", "history.redo", {"targetUndoOpId": "undo-2"}),
+    ]
+
+    effective, warnings = edit_overlay.effective_operations(operations)
+
+    assert [item["opId"] for item in effective] == ["edit-1", "edit-2"]
+    assert not warnings
+
+
+def test_undo_remains_effective_after_reanalysis_rebuilds_derived_cache(tmp_path, monkeypatch):
+    base = make_track()
+    monkeypatch.setattr(settings, "cache_dir", tmp_path)
+    monkeypatch.setattr(edit_overlay, "_derive", lambda _track_id, current, _ops: (current, []))
+    edit = operation("edit-1", "group-1", "chord.set", {"symbol": "C"}, {"startSec": 0})
+    undo = operation("undo-1", "history-1", "history.undo", {"targetGroupId": "group-1"})
+    edit_overlay.derive_track(base.track_id, base, [edit, undo])
+
+    reanalyzed = base.model_copy(update={"chords": [base.chords[0].model_copy(update={"symbol": "G"})]})
+    edit_overlay.invalidate_derived_cache(base.track_id)
+    result = edit_overlay.derive_track(base.track_id, reanalyzed, [edit, undo])
+
+    assert result["analysis"]["chords"][0]["symbol"] == "G"
+    assert result["effectiveOperationsHash"] == edit_overlay.derive_track(base.track_id, reanalyzed, [])["effectiveOperationsHash"]
+
+
 def test_unknown_operation_is_ignored_and_warned_without_interpreting_payload():
     unknown = operation("future-1", "future-group", "some.future.command", {"script": "do not run"})
 
