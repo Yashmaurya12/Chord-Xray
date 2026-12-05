@@ -168,6 +168,36 @@ def test_later_chord_edit_is_reported_as_superseding_the_same_time_range():
     assert [item["status"] for item in resolutions] == ["superseded", "applied"]
 
 
+def test_repeat_chord_edit_uses_only_saved_reviewed_time_ranges():
+    base = make_track().model_copy(update={"chords": [
+        ChordEvent(start_sec=0, end_sec=2, symbol="Am", fingering_frets=[-1, 0, 2, 2, 1, 0], confidence=.8),
+        ChordEvent(start_sec=2, end_sec=4, symbol="F", fingering_frets=[1, 3, 3, 2, 1, 1], confidence=.8),
+        ChordEvent(start_sec=4, end_sec=6, symbol="Am", fingering_frets=[-1, 0, 2, 2, 1, 0], confidence=.8),
+        ChordEvent(start_sec=6, end_sec=8, symbol="G", fingering_frets=[3, 2, 0, 0, 0, 3], confidence=.8),
+    ]})
+    reviewed = operation("repeat-1", "repeat-group", "chord.repeatSet", {
+        "sourceSymbol": "Am", "symbol": "C", "signature": "Am|F", "slot": 0,
+        "targets": [{"startSec": 0, "endSec": 2}, {"startSec": 4, "endSec": 6}],
+    }, {"startSec": 0, "endSec": 2})
+
+    derived, resolutions = edit_overlay._derive(base.track_id, base, [edit_overlay._safe_operation(reviewed, [])])
+
+    assert [chord.symbol for chord in derived.chords] == ["C", "F", "C", "G"]
+    assert resolutions == [{"opId": "repeat-1", "groupId": "repeat-group", "status": "applied", "message": None}]
+
+
+def test_repeat_edit_with_one_unmatched_reviewed_range_changes_no_bars():
+    base = make_track()
+    reviewed = operation("repeat-1", "repeat-group", "chord.repeatSet", {
+        "symbol": "C", "targets": [{"startSec": 0, "endSec": 2}, {"startSec": 7, "endSec": 8}],
+    }, {"startSec": 0, "endSec": 2})
+
+    derived, resolutions = edit_overlay._derive(base.track_id, base, [edit_overlay._safe_operation(reviewed, [])])
+
+    assert [chord.symbol for chord in derived.chords] == ["Am"]
+    assert resolutions[0]["status"] == "unresolved"
+
+
 def test_clearing_a_loop_is_an_explicit_resolvable_operation():
     base = make_track()
     active = operation("loop-set", "loop-group", "loop.set",

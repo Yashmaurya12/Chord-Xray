@@ -1,5 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { editHistoryState, foldEffectiveOperations, importTrackEdits } from "../src/lib/editOverlay";
+import { buildBarReviewCards, repeatReviewForBar, selectedRepeatTargets } from "../src/lib/barReview";
+import type { TrackAnalysis } from "../src/types/analysis";
 
 test("append-only undo and redo fold restores the whole edit group", () => {
   const operations = [
@@ -29,6 +31,34 @@ test("history exposes the latest undo group and clears redo after a new edit", (
   ] as never);
   expect(afterNewEdit.undoGroupId).toBe("loop-group");
   expect(afterNewEdit.redoUndoOpId).toBeUndefined();
+});
+
+test("bar review uses weighted raw confidence and stores only reviewed repeat time ranges", () => {
+  const analysis = {
+    meta: { duration_sec: 8, time_signature: "4/4" },
+    beats: [0, .5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6, 6.5, 7, 7.5],
+    bar_boundaries: [0, 2, 4, 6, 8],
+    chords: [
+      { start_sec: 0, end_sec: 1, symbol: "Am", confidence: .6, raw_confidence: .6, alternatives: ["C", "F", "G", "Dm"] },
+      { start_sec: 1, end_sec: 2, symbol: "F", confidence: .9, raw_confidence: .9, alternatives: ["Am", "G"] },
+      { start_sec: 2, end_sec: 4, symbol: "F", confidence: .8, alternatives: ["C", "Am"] },
+      { start_sec: 4, end_sec: 6, symbol: "Am", confidence: .7, alternatives: ["C", "G"] },
+      { start_sec: 6, end_sec: 8, symbol: "F", confidence: .8, alternatives: ["C", "Am"] },
+    ],
+    arrangement: {
+      progression: [{ bar: 0, chord: "Am", shape: "Am" }, { bar: 1, chord: "F", shape: "F" }],
+      loop_length_bars: 2, repeat_starts: [0, 2], sections: [], section_occurrences: [],
+    },
+  } as unknown as TrackAnalysis;
+
+  const cards = buildBarReviewCards(analysis, analysis.chords);
+  const repeatContext = repeatReviewForBar(analysis, 0, analysis.chords);
+  expect(cards[0]).toMatchObject({ confidence: .75, confidenceKind: "raw", alternatives: ["C", "F", "G"] });
+  expect(repeatContext?.targets).toEqual([
+    { barIndex: 0, startSec: 0, endSec: 1 },
+    { barIndex: 2, startSec: 4, endSec: 6 },
+  ]);
+  expect(selectedRepeatTargets(repeatContext!, [2])).toEqual([{ barIndex: 2, startSec: 4, endSec: 6 }]);
 });
 
 test("edit import rejects a mismatched audio hash", async () => {

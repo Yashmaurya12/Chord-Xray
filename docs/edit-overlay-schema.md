@@ -21,13 +21,15 @@ Every operation has `opId`, `groupId`, `type`, `createdAt`, optional `anchor`, a
 
 - `beatGrid.set` stores sparse corrections only: optional `meter` (3 or 4), `beatOneTimeSec`, `tempoDeltaBpm`, and `anchorDeltas` (`{timeSec, deltaSec}`). The full beat array is produced only in the derived analysis.
 - `chord.set` anchors a chord edit at a time range and stores the selected symbol and optional corrected boundaries.
-- `chord.repeatSet` stores the reviewed target time ranges for the repeat edit in one operation/group. Each target can be excluded before the operation is appended.
+- `chord.repeatSet` stores only the reviewed target time ranges for the repeat edit in one operation/group. The review preview lets the user exclude individual bars before this operation is appended; the backend does not expand the repeat targets on its own.
 - `tab.set` anchors a note edit to audio time and stores the note/instrument change.
 - `loop.set` anchors loop start/end to audio time; clearing an active loop is an explicit `{clear: true, enabled: false}` operation.
 - `history.undo` stores `payload.targetGroupId` and makes that whole edit group inactive.
 - `history.redo` stores `payload.targetUndoOpId` and reactivates the group for the top unmatched undo. Undo/redo uses a last-in, first-out stack. A new edit clears the redo stack; stale or out-of-order redo entries are ignored with a warning. Both are new log entries. No operation is deleted or rewritten.
 
 The fold reads the log in order. Edit groups start active. An undo makes its target inactive; a valid redo of the top unmatched undo makes it active again. A later undo can undo the same group again. Operations in an inactive group are not effective, but remain in the log for history and export.
+
+The bar review uses calibrated confidence only when every chord event contributing to a bar has a calibrated value; otherwise it shows the duration-weighted raw value. It displays up to three stored verification/decoder alternatives. A one-bar choice is a `chord.set`; a reviewed multi-bar choice is one `chord.repeatSet` operation. Each edited bar can undo the operation group that changed it.
 
 ## Reanalysis and resolution
 

@@ -21,6 +21,8 @@ import { PracticeLoop } from "@/components/PracticeLoop";
 import { BeatGridEditor } from "@/components/BeatGridEditor";
 import { EditTransfer } from "@/components/EditTransfer";
 import { EditHistory } from "@/components/EditHistory";
+import { BarReview } from "@/components/BarReview";
+import type { RepeatReviewContext, ReviewedRepeatTarget } from "@/lib/barReview";
 import { PlayAlong } from "@/components/PlayAlong";
 import { NeckVisualizer } from "@/components/NeckVisualizer";
 import {
@@ -547,6 +549,48 @@ function StudioSession({ trackId }: { trackId: string }) {
     }
   }, [editDocument, historyBusy, trackId, rebuildFromEdits]);
 
+  const applyChordChoice = useCallback(async (eventIndex: number, displayedSymbol: string) => {
+    if (!analysis || trackId === "demo") return;
+    const original = analysis.chords[eventIndex];
+    const symbol = transposeChord(displayedSymbol, capo - transposeSemitones);
+    if (!original || !symbol) return;
+    setHistoryBusy(true);
+    try {
+      const document = await appendEditGroup(trackId, [chordEditOperation(original, {
+        symbol, start_sec: original.start_sec, end_sec: original.end_sec,
+      })]);
+      await rebuildFromEdits(document);
+      setPracticeMessage(`Bar chord changed to ${displayedSymbol}.`);
+    } catch (error) {
+      setPracticeMessage(error instanceof Error ? error.message : "Could not save this chord choice.");
+    } finally {
+      setHistoryBusy(false);
+    }
+  }, [analysis, trackId, capo, transposeSemitones, rebuildFromEdits]);
+
+  const applyRepeatChordChoice = useCallback(async (eventIndex: number, displayedSymbol: string,
+    context: RepeatReviewContext, targets: ReviewedRepeatTarget[]) => {
+    if (!analysis || trackId === "demo" || !targets.length) return;
+    const original = analysis.chords[eventIndex];
+    const symbol = transposeChord(displayedSymbol, capo - transposeSemitones);
+    if (!original || !symbol) return;
+    setHistoryBusy(true);
+    try {
+      const document = await appendEditGroup(trackId, [{
+        type: "chord.repeatSet",
+        anchor: { startSec: targets[0].startSec, endSec: targets[0].endSec, toleranceBeats: 0.5 },
+        payload: { signature: context.signature, slot: context.slot, sourceSymbol: original.symbol, symbol,
+          targets: targets.map(({ startSec, endSec }) => ({ startSec, endSec })) },
+      }]);
+      await rebuildFromEdits(document);
+      setPracticeMessage(`Applied ${displayedSymbol} to ${targets.length} reviewed bar(s).`);
+    } catch (error) {
+      setPracticeMessage(error instanceof Error ? error.message : "Could not apply this chord to the reviewed repeats.");
+    } finally {
+      setHistoryBusy(false);
+    }
+  }, [analysis, trackId, capo, transposeSemitones, rebuildFromEdits]);
+
   const handleMixerChange = useCallback((next: MixerMap) => {
     setMixer(next);
     engineRef.current?.updateMixer(next);
@@ -870,15 +914,7 @@ function StudioSession({ trackId }: { trackId: string }) {
             onTranspose={changeTranspose}
             onSeek={(index) => { setPracticeChord(null); handleSeek(transposedChords[index].start_sec); }}
             onEdit={setEditedIndex}
-            onAlternative={(index, symbol) => {
-              const original = analysis.chords[index];
-              const corrected = correctedChords[index];
-              const originalSymbol = transposeChord(symbol, capo - transposeSemitones);
-              if (!originalSymbol) return;
-              const correction = { ...corrected, symbol: originalSymbol };
-              setCorrections((prior) => ({ ...prior, [chordKey(original)]: correction }));
-              void saveEditGroup([chordEditOperation(original, correction)]);
-            }}
+            onAlternative={(index, symbol) => void applyChordChoice(index, symbol)}
           />);
           return <>
             {trackId !== "demo" && <BeatGridEditor trackId={trackId} analysis={analysis}
@@ -892,6 +928,12 @@ function StudioSession({ trackId }: { trackId: string }) {
             {trackId !== "demo" && editDocument && <EditHistory document={editDocument} busy={historyBusy}
               onUndo={(groupId) => void handleHistoryAction("history.undo", groupId)}
               onRedo={(undoOpId) => void handleHistoryAction("history.redo", undoOpId)} />}
+            {trackId !== "demo" && <BarReview analysis={analysis} displayChords={transposedChords}
+              document={editDocument} resolutions={editResolutions} busy={historyBusy}
+              onSelectAlternative={(index, symbol) => void applyChordChoice(index, symbol)}
+              onApplyRepeats={(index, symbol, context, targets) =>
+                void applyRepeatChordChoice(index, symbol, context, targets)}
+              onRevert={(groupId) => void handleHistoryAction("history.undo", groupId)} />}
             {trackId !== "demo" && <EditTransfer trackId={trackId} document={editDocument}
               resolutions={editResolutions} onImported={async (document) => {
               try {
