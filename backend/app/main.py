@@ -6,20 +6,21 @@ import time
 from contextlib import asynccontextmanager
 from typing import List
 
-from fastapi import FastAPI, File, HTTPException, Query, UploadFile
+from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
+from pydantic import ValidationError
 
 from app.config import configure_device, dependency_status, settings
+from app.schemas.edits import DerivedAnalysisResponse, EditOperation, EditOverlayRequest
 from app.schemas.track import (BeatGridCorrection, IngestResponse, JobStatus,
                                JobStatusResponse, TrackAnalysis, Vocabulary)
-from app.services.music_analysis import analyze_stems
-from app.services.guitar_tabs import GUITAR_TUNING, playable_voicing
+from app.services.edit_overlay import derive_track
 from app.services.arrangement import refresh_cached_arrangement
 from app.services.ingest import ingest_upload, ingest_youtube, search_youtube
 from app.services.model_setup import get_prefetch_status, start_prefetch
-from app.storage_manager import delete_track, evict_cache, list_storage
+from app.storage_manager import delete_track, evict_cache, list_storage, mark_legacy_cache_bases
 from app.worker import AnalysisQueueFull, active_track_ids, analysis_path_for, cancel_job, enqueue_track_job, get_job, recover_jobs
 
 logger = logging.getLogger(__name__)
@@ -27,6 +28,7 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     configure_device()
+    mark_legacy_cache_bases()
     recover_jobs()
     if settings.prefetch_model_on_start and not dependency_status()["demucs_weights"]["available"]:
         start_prefetch()
@@ -132,10 +134,45 @@ def reanalyze(track_id: str, vocabulary: Vocabulary | None = None):
     return schedule_analysis(track_id, wav_path, track.meta.title, refresh=True, vocabulary=vocabulary)
 
 
+async def _read_overlay_request(request: Request) -> EditOverlayRequest:
+    """Cap request bytes before JSON parsing; imported content is data only."""
+    max_bytes = 2 * 1024 * 1024
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > max_bytes:
+            raise HTTPException(status_code=413, detail="Edit overlay exceeds the 2 MiB limit")
+        body.extend(chunk)
+    try:
+        return EditOverlayRequest.model_validate_json(bytes(body))
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail="Invalid edit overlay document") from exc
+
+
+@app.post("/api/tracks/{track_id}/derive", response_model=DerivedAnalysisResponse)
+async def derive_track_view(track_id: str, request: Request):
+    """Return an edited analysis view and cache it separately from the base."""
+    track_id = checked_track_id(track_id)
+    if track_id in active_track_ids():
+        raise HTTPException(status_code=409, detail="Wait for the current analysis job to finish")
+    path = analysis_path_for(track_id)
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Track analysis not found")
+    overlay = await _read_overlay_request(request)
+    if overlay.audioHash != track_id:
+        raise HTTPException(status_code=409, detail="Edit overlay audio hash does not match this track")
+    try:
+        base = TrackAnalysis.model_validate_json(path.read_text(encoding="utf-8"))
+        return derive_track(track_id, base, overlay.operations)
+    except (OSError, ValueError, FileNotFoundError) as exc:
+        logger.exception("derived_analysis_failed track_id=%s", track_id)
+        raise HTTPException(status_code=422, detail="Could not derive this edited analysis") from exc
+
+
 @app.post("/api/tracks/{track_id}/beat-grid", response_model=TrackAnalysis)
 def correct_beat_grid(track_id: str, correction: BeatGridCorrection):
-    """Rebuild chords, sections, and strumming from cached stems and a corrected grid."""
+    """Compatibility route: translate legacy full grids to sparse edits and never replace the base."""
     from math import isfinite
+    from uuid import uuid4
 
     track_id = checked_track_id(track_id)
     if track_id in active_track_ids():
@@ -143,64 +180,26 @@ def correct_beat_grid(track_id: str, correction: BeatGridCorrection):
     path = analysis_path_for(track_id)
     if not path.is_file():
         raise HTTPException(status_code=404, detail="Track analysis not found")
-    cache_dir = settings.cache_dir / track_id
-    stem_dir = cache_dir / "stems"
-    source = cache_dir / "source.wav"
-    guitar_name = "guitar" if (stem_dir / "guitar.mp3").is_file() else "other"
-    stems = {name: stem_dir / f"{filename}.mp3" for name, filename in (
-        ("guitar", guitar_name), ("bass", "bass"), ("drums", "drums"))}
-    missing = [name for name, stem in stems.items() if not stem.is_file()]
-    if missing:
-        raise HTTPException(status_code=404, detail=f"Cached stems unavailable: {', '.join(missing)}")
-
     current = TrackAnalysis.model_validate_json(path.read_text(encoding="utf-8"))
-    beats = correction.beats
-    duration = current.meta.duration_sec
-    if (correction.beat_one_index >= len(beats)
-            or any(not isfinite(beat) or beat < 0 or beat >= duration for beat in beats)
-            or any(right - left < .2 for left, right in zip(beats, beats[1:]))):
+    if correction.beat_one_index >= len(correction.beats):
+        raise HTTPException(status_code=422, detail="Beat-one index is outside the supplied grid")
+    if (any(not isfinite(beat) or beat < 0 or beat >= current.meta.duration_sec for beat in correction.beats)
+            or any(right - left < .2 for left, right in zip(correction.beats, correction.beats[1:]))):
         raise HTTPException(status_code=422, detail="Beat times must be ordered, in range, and at least 0.2 seconds apart")
-    first_beat = correction.beat_one_index
-    bars = sorted({0.0, duration, *[
-        round(beat, 3) for index, beat in enumerate(beats)
-        if (index - first_beat) % correction.meter == 0 and 0 < beat < duration
-    ]})
-    if len(bars) < 3:
-        raise HTTPException(status_code=422, detail="The selected meter and beat 1 do not produce at least two bars")
-
+    anchors = [{"timeSec": before, "deltaSec": after - before}
+               for before, after in zip(current.beats, correction.beats)
+               if abs(after - before) > 0.001]
+    op = EditOperation(
+        opId=uuid4().hex, groupId=uuid4().hex, type="beatGrid.set", createdAt=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        payload={"meter": correction.meter, "beatOneTimeSec": correction.beats[correction.beat_one_index],
+                 "anchorDeltas": anchors},
+    )
     try:
-        result = analyze_stems(
-            stems, current.meta.vocabulary or settings.chord_vocabulary,
-            source_audio_path=source if source.is_file() else None,
-            grid_override={"beats": beats, "bars": bars, "meter": correction.meter},
-        )
+        result = derive_track(track_id, current, [op])
     except Exception as exc:
-        logger.exception("beat_grid_correction_failed track_id=%s", track_id)
-        raise HTTPException(status_code=422, detail="Could not rebuild analysis from the corrected beat grid") from exc
-
-    duration, rhythm, cents, key, chords, arrangement, key_details = result
-    tuning = tuple(GUITAR_TUNING[string] for string in range(6, 0, -1))
-    chords = [chord.model_copy(update={"fingering_frets": list(playable_voicing(
-        chord.symbol, tuning, tuple(chord.fingering_frets)))}) for chord in chords]
-    updated = current.model_copy(update={
-        "meta": current.meta.model_copy(update={
-            "duration_sec": duration, "bpm": rhythm.bpm, "time_signature": f"{rhythm.meter}/4",
-            "suggested_capo": arrangement["capo"], "key": key, "reference_cents": cents,
-            "chroma_key": key_details["chroma_key"], "chord_key": key_details["chord_key"],
-            "key_source": key_details["key_source"], "chord_key_fit": key_details["chord_key_fit"],
-        }),
-        "beats": rhythm.beats,
-        "bar_boundaries": rhythm.bars,
-        "chords": chords,
-        "arrangement": arrangement,
-    })
-    temporary = path.with_suffix(".grid.tmp")
-    try:
-        temporary.write_text(updated.model_dump_json(indent=2), encoding="utf-8")
-        temporary.replace(path)
-    finally:
-        temporary.unlink(missing_ok=True)
-    return updated
+        logger.exception("beat_grid_derivation_failed track_id=%s", track_id)
+        raise HTTPException(status_code=422, detail="Could not derive analysis from the corrected beat grid") from exc
+    return TrackAnalysis.model_validate(result["analysis"])
 
 
 @app.get("/api/jobs/{job_id}", response_model=JobStatusResponse)

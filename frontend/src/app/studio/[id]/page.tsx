@@ -8,6 +8,9 @@ import { FretboardRenderer } from "@/engine/FretboardRenderer";
 import { getChord, transposeChord } from "@/lib/chordDatabase";
 import { transposeNotes } from "@/lib/fretboardSolver";
 import { buildBundledDemo } from "@/lib/demoTrack";
+import { appendEditGroup, foldEffectiveOperations, migrateLegacyEdits, projectEditsToLegacyView, readTrackEdits,
+  subscribeToEditChanges } from "@/lib/editOverlay";
+import type { EditOperationInput, EditResolution, TrackEditDocument } from "@/lib/editOverlay";
 import { StemMixer } from "@/components/StemMixer";
 import { TransportBar } from "@/components/TransportBar";
 import { ChartCheck } from "@/components/ChartCheck";
@@ -16,6 +19,7 @@ import { ChordProgression, simplifyChord, StudioSwitch } from "@/components/Chor
 import { TabEditor } from "@/components/TabEditor";
 import { PracticeLoop } from "@/components/PracticeLoop";
 import { BeatGridEditor } from "@/components/BeatGridEditor";
+import { EditTransfer } from "@/components/EditTransfer";
 import { PlayAlong } from "@/components/PlayAlong";
 import { NeckVisualizer } from "@/components/NeckVisualizer";
 import {
@@ -45,6 +49,15 @@ type Correction = Pick<ChordEvent, "symbol" | "start_sec" | "end_sec">;
 
 function chordKey(chord: ChordEvent): string {
   return [chord.start_sec, chord.end_sec, chord.symbol].join(":");
+}
+
+function chordEditOperation(source: ChordEvent, correction: Correction, groupId?: string): EditOperationInput {
+  return {
+    type: "chord.set", groupId,
+    anchor: { startSec: source.start_sec, endSec: source.end_sec, toleranceBeats: 0.5 },
+    payload: { sourceSymbol: source.symbol, symbol: correction.symbol,
+      startSec: correction.start_sec, endSec: correction.end_sec },
+  };
 }
 
 export default function StudioPage() {
@@ -99,9 +112,21 @@ function StudioSession({ trackId }: { trackId: string }) {
   const [reanalyzing, setReanalyzing] = useState(false);
   const [analysisJob, setAnalysisJob] = useState<string | null>(null);
   const [savedLoops, setSavedLoops] = useState<LoopRegion[]>([]);
+  const [editDocument, setEditDocument] = useState<TrackEditDocument | null>(null);
+  const [editResolutions, setEditResolutions] = useState<EditResolution[]>([]);
   const [restored, setRestored] = useState(false);
   const countRef = useRef<AbortController | null>(null);
   const sessionKey = "chord-xray:practice:" + trackId;
+  const settingsKey = "chord-xray:settings:" + trackId;
+
+  useEffect(() => {
+    if (trackId === "demo") return;
+    let active = true;
+    const refresh = () => { void readTrackEdits(trackId).then((document) => { if (active) setEditDocument(document); }); };
+    refresh();
+    const unsubscribe = subscribeToEditChanges(trackId, refresh);
+    return () => { active = false; unsubscribe(); };
+  }, [trackId]);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<AudioEngine | null>(null);
@@ -164,7 +189,7 @@ function StudioSession({ trackId }: { trackId: string }) {
 
   useEffect(() => {
     try {
-      const saved = JSON.parse(localStorage.getItem(sessionKey) ?? "{}");
+      const saved = JSON.parse(localStorage.getItem(settingsKey) ?? localStorage.getItem(sessionKey) ?? "{}");
       setPlaybackRate(saved.playbackRate ?? 1);
       setTransposeSemitones(saved.transposeSemitones ?? 0);
       setMixer({ ...INITIAL_MIXER, ...saved.mixer });
@@ -188,7 +213,7 @@ function StudioSession({ trackId }: { trackId: string }) {
     }
     setRestored(true);
     return () => countRef.current?.abort();
-  }, [sessionKey]);
+  }, [sessionKey, settingsKey]);
 
   useEffect(() => {
     if (!restored || !isReady) return;
@@ -202,15 +227,15 @@ function StudioSession({ trackId }: { trackId: string }) {
     engine.updateMixer(mixer);
     engine.setLoop(loop);
     try {
-      localStorage.setItem(sessionKey, JSON.stringify({
-        playbackRate, transposeSemitones, mixer, loop, capo, manualTuning, handPosition,
-        voicings, corrections, tabEdits, vocabulary, rhythm, snap, countIn, savedLoops,
+      localStorage.setItem(settingsKey, JSON.stringify({
+        playbackRate, transposeSemitones, mixer, capo, manualTuning, handPosition,
+        voicings, vocabulary, rhythm, snap, countIn,
       }));
     } catch {
       setPracticeMessage("Settings could not be saved in this browser.");
     }
-  }, [sessionKey, restored, isReady, playbackRate, transposeSemitones, mixer, loop,
-    capo, manualTuning, handPosition, voicings, corrections, tabEdits, vocabulary, rhythm, snap, countIn, savedLoops]);
+  }, [settingsKey, restored, isReady, playbackRate, transposeSemitones, mixer,
+    capo, manualTuning, handPosition, voicings, vocabulary, rhythm, snap, countIn]);
 
   // Latest state refs for 60fps requestAnimationFrame loop without re-subscribing
   const stateRef = useRef({
@@ -248,12 +273,46 @@ function StudioSession({ trackId }: { trackId: string }) {
           data = await res.json();
         }
         if (cancelled) return;
-        setAnalysis(data);
-        if (!hasSavedCapo.current && data.arrangement?.progression.length) setCapo(data.arrangement.capo);
+        let displayData = data;
+        if (trackId !== "demo" && !new URLSearchParams(window.location.search).has("job")) {
+          try {
+            const document = await migrateLegacyEdits(trackId, data);
+            if (cancelled) return;
+            setEditDocument(document);
+            const projected = projectEditsToLegacyView(document, data);
+            if (projected.loop) setLoop(projected.loop);
+            setSavedLoops(projected.savedLoops);
+            if (document.operations.length) {
+              setEditResolutions(foldEffectiveOperations(document.operations).map((operation) => ({
+                opId: operation.opId, groupId: operation.groupId, status: "unresolved" as const,
+                message: "Checking this time anchor against the current analysis.",
+              })));
+              const response = await fetch(`${API_URL}/api/tracks/${trackId}/derive`, {
+                method: "POST", headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ schemaVersion: 1, audioHash: trackId,
+                  revision: document.revision, operations: document.operations }),
+              });
+              if (!response.ok) throw new Error("Saved edits could not be resolved against this analysis.");
+              const derived = await response.json() as { analysis: TrackAnalysis; resolutions: EditResolution[] };
+              displayData = derived.analysis;
+              setEditResolutions(derived.resolutions);
+              setCorrections({});
+              setTabEdits({});
+            } else {
+              setCorrections(projected.corrections);
+              setTabEdits(projected.tabEdits);
+              setEditResolutions([]);
+            }
+          } catch (error) {
+            setPracticeMessage(error instanceof Error ? error.message : "Saved edits need attention.");
+          }
+        }
+        setAnalysis(displayData);
+        if (!hasSavedCapo.current && displayData.arrangement?.progression.length) setCapo(displayData.arrangement.capo);
 
         const engine = new AudioEngine();
         engineRef.current = engine;
-        await engine.loadStems(data.stems, data.meta.duration_sec, API_URL);
+        await engine.loadStems(displayData.stems, displayData.meta.duration_sec, API_URL);
         if (cancelled) {
           engine.dispose();
           return;
@@ -442,6 +501,16 @@ function StudioSession({ trackId }: { trackId: string }) {
     engineRef.current?.setPlaybackRate(rate);
   }, []);
 
+  const saveEditGroup = useCallback(async (operations: EditOperationInput[]) => {
+    if (trackId === "demo" || !operations.length) return;
+    try {
+      const document = await appendEditGroup(trackId, operations);
+      setEditDocument(document);
+    } catch (error) {
+      setPracticeMessage(error instanceof Error ? error.message : "Could not save this edit.");
+    }
+  }, [trackId]);
+
   const handleMixerChange = useCallback((next: MixerMap) => {
     setMixer(next);
     engineRef.current?.updateMixer(next);
@@ -450,7 +519,14 @@ function StudioSession({ trackId }: { trackId: string }) {
   const updateLoop = useCallback((next: LoopRegion) => {
     setLoop(next);
     engineRef.current?.setLoop(next);
-  }, []);
+    if (next.startSec !== null && next.endSec !== null && next.endSec > next.startSec) {
+      void saveEditGroup([{ type: "loop.set", anchor: { startSec: next.startSec, endSec: next.endSec },
+        payload: { startSec: next.startSec, endSec: next.endSec, enabled: next.enabled } }]);
+    } else if (!next.enabled && loop.startSec !== null && loop.endSec !== null) {
+      void saveEditGroup([{ type: "loop.set", anchor: { startSec: loop.startSec, endSec: loop.endSec },
+        payload: { clear: true, enabled: false } }]);
+    }
+  }, [saveEditGroup, loop.startSec, loop.endSec]);
 
   const snapTime = useCallback((time: number) => {
     if (!snap || !analysis?.beats.length) return Number(time.toFixed(2));
@@ -683,10 +759,14 @@ function StudioSession({ trackId }: { trackId: string }) {
           )}
           {loop.startSec !== null && loop.endSec !== null && (
             <button type="button" className="min-h-11 rounded border border-[#45403A] px-3"
-              onClick={() => setSavedLoops((previous) => {
-                if (previous.some((item) => item.startSec === loop.startSec && item.endSec === loop.endSec)) return previous;
-                return [...previous, { ...loop, enabled: true }];
-              })}>Save loop</button>
+              onClick={() => {
+                if (savedLoops.some((item) => item.startSec === loop.startSec && item.endSec === loop.endSec)) return;
+                const saved = { ...loop, enabled: true };
+                setSavedLoops((previous) => [...previous, saved]);
+                void saveEditGroup([{ type: "loop.set", anchor: { startSec: loop.startSec!, endSec: loop.endSec! },
+                  payload: { startSec: loop.startSec, endSec: loop.endSec, enabled: true, saved: true,
+                    label: `Saved loop ${savedLoops.length + 1}` } }]);
+              }}>Save loop</button>
           )}
           {savedLoops.length > 0 && (
             <ul aria-label="Saved loops" className="flex basis-full flex-wrap gap-2">
@@ -697,7 +777,12 @@ function StudioSession({ trackId }: { trackId: string }) {
                     handleSeek(item.startSec!);
                   }}>{item.startSec?.toFixed(2)}–{item.endSec?.toFixed(2)} s</button>
                   <button type="button" className="min-h-11 px-3" aria-label={`Remove saved loop ${index + 1}`}
-                    onClick={() => setSavedLoops((previous) => previous.filter((_, i) => i !== index))}>×</button>
+                    onClick={() => {
+                      setSavedLoops((previous) => previous.filter((_, i) => i !== index));
+                      if (item.startSec !== null && item.endSec !== null) void saveEditGroup([{ type: "loop.set",
+                        anchor: { startSec: item.startSec, endSec: item.endSec },
+                        payload: { startSec: item.startSec, endSec: item.endSec, enabled: false, saved: false } }]);
+                    }}>×</button>
                 </li>
               ))}
             </ul>
@@ -754,14 +839,48 @@ function StudioSession({ trackId }: { trackId: string }) {
               const corrected = correctedChords[index];
               const originalSymbol = transposeChord(symbol, capo - transposeSemitones);
               if (!originalSymbol) return;
-              setCorrections((prior) => ({
-                ...prior, [chordKey(original)]: { ...corrected, symbol: originalSymbol },
-              }));
+              const correction = { ...corrected, symbol: originalSymbol };
+              setCorrections((prior) => ({ ...prior, [chordKey(original)]: correction }));
+              void saveEditGroup([chordEditOperation(original, correction)]);
             }}
           />);
           return <>
             {trackId !== "demo" && <BeatGridEditor trackId={trackId} analysis={analysis}
-              onSaved={(updated) => { setAnalysis(updated); setCorrections({}); }} />}
+              onSaved={(updated, resolutions) => {
+                setAnalysis(updated);
+                setCorrections({});
+                setTabEdits({});
+                setEditResolutions(resolutions as EditResolution[]);
+                void readTrackEdits(trackId).then(setEditDocument);
+              }} />}
+            {trackId !== "demo" && <EditTransfer trackId={trackId} document={editDocument}
+              resolutions={editResolutions} onImported={async (document) => {
+              setEditDocument(document);
+              setEditResolutions(foldEffectiveOperations(document.operations).map((operation) => ({
+                opId: operation.opId, groupId: operation.groupId, status: "unresolved" as const,
+                message: "Checking this time anchor against the current analysis.",
+              })));
+              const projected = projectEditsToLegacyView(document, analysis);
+              setCorrections(projected.corrections);
+              setTabEdits(projected.tabEdits);
+              if (projected.loop) setLoop(projected.loop);
+              setSavedLoops(projected.savedLoops);
+              try {
+                const response = await fetch(`${API_URL}/api/tracks/${trackId}/derive`, {
+                  method: "POST", headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ schemaVersion: 1, audioHash: trackId,
+                    revision: document.revision, operations: document.operations }),
+                });
+                if (!response.ok) throw new Error("Imported edits are saved, but the derived view could not be rebuilt.");
+                const derived = await response.json() as { analysis: TrackAnalysis; resolutions: EditResolution[] };
+                setAnalysis(derived.analysis);
+                setCorrections({});
+                setTabEdits({});
+                setEditResolutions(derived.resolutions);
+              } catch (error) {
+                setPracticeMessage(error instanceof Error ? error.message : "Imported edits are saved; rebuild failed.");
+              }
+            }} />}
             <PlayAlong key={trackId} trackId={trackId} title={analysis.meta.title}
               duration={analysis.meta.duration_sec} chords={transposedChords} activeIndex={activeIndex}
               time={currentTimeSec} playing={isPlaying} bpm={analysis.meta.bpm * playbackRate}
@@ -770,7 +889,7 @@ function StudioSession({ trackId }: { trackId: string }) {
               practice={<PracticeLoop trackId={trackId} chords={soundingChords} bpm={analysis.meta.bpm}
                 meter={analysis.meta.time_signature} beats={analysis.beats} duration={analysis.meta.duration_sec}
                 keyEstimate={analysis.meta.key} chromaKey={analysis.meta.chroma_key}
-                chordKey={analysis.meta.chord_key} keySource={analysis.meta.key_source}
+                chordKey={analysis.meta.chord_key} keySource={analysis.meta.key_source} editResolutions={editResolutions}
                 arrangement={analysis.arrangement} boundaries={analysis.arrangement?.change_boundaries ?? analysis.bar_boundaries}
                 transpose={transposeSemitones} capo={capo} time={currentTimeSec} playing={isPlaying}
                 detail={detail} onCapo={setCapo} onTranspose={changeTranspose}
@@ -805,20 +924,28 @@ function StudioSession({ trackId }: { trackId: string }) {
                 setPracticeMessage("Enter a supported chord or N.C. and place the end after the start.");
                 return;
               }
-              setCorrections((previous) => {
-                const next = { ...previous, [chordKey(original)]: { symbol, start_sec, end_sec } };
+              const next = { ...corrections };
+              const correction = { symbol, start_sec, end_sec };
+              next[chordKey(original)] = correction;
+              const groupId = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
+              const operations: EditOperationInput[] = [];
                 const before = correctedChords[editedIndex - 1];
                 const after = correctedChords[editedIndex + 1];
                 const sourceBefore = analysis?.chords[editedIndex - 1];
                 const sourceAfter = analysis?.chords[editedIndex + 1];
                 if (before && sourceBefore && start_sec < before.end_sec) {
-                  next[chordKey(sourceBefore)] = { ...before, end_sec: start_sec };
+                  const adjacent = { ...before, end_sec: start_sec };
+                  next[chordKey(sourceBefore)] = adjacent;
+                  operations.push(chordEditOperation(sourceBefore, adjacent, groupId));
                 }
                 if (after && sourceAfter && end_sec > after.start_sec) {
-                  next[chordKey(sourceAfter)] = { ...after, start_sec: end_sec };
+                  const adjacent = { ...after, start_sec: end_sec };
+                  next[chordKey(sourceAfter)] = adjacent;
+                  operations.push(chordEditOperation(sourceAfter, adjacent, groupId));
                 }
-                return next;
-              });
+              operations.push(chordEditOperation(original, correction, groupId));
+              setCorrections(next);
+              void saveEditGroup(operations);
               setPracticeMessage("");
               setEditedIndex(null);
             }}>
@@ -841,6 +968,12 @@ function StudioSession({ trackId }: { trackId: string }) {
             const original = base.find((item) => item.id === source.id);
             const key = prefix + source.id + (original ? ":" + original.start_sec + ":" + original.midi : "");
             setTabEdits((prior) => ({ ...prior, [key]: note }));
+            void saveEditGroup([{ type: "tab.set", anchor: { startSec: original?.start_sec ?? source.start_sec,
+              endSec: original?.end_sec ?? source.end_sec, toleranceBeats: 0.5 }, payload: {
+              instrument: rhythm && analysis.notes.guitar_rhythm ? "guitar_rhythm" : "guitar", sourceId: original?.id,
+              sourceMidi: original?.midi, rhythm, vocabulary: analysis.meta.vocabulary ?? "legacy", note,
+              action: original ? note ? "replace" : "delete" : "add",
+            } }]);
           }} />}
         <ChordLibrary shape={currentDiagram?.symbol} selected={currentDiagram ? voicings[currentDiagram.symbol] : undefined}
           onSelect={(symbol, shapeCode) => setVoicings((previous) => ({ ...previous, [symbol]: shapeCode }))} />

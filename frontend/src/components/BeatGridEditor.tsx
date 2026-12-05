@@ -2,6 +2,8 @@
 
 import { useMemo, useState } from "react";
 import type { TrackAnalysis } from "@/types/analysis";
+import { appendEditGroup } from "@/lib/editOverlay";
+import type { EditResolution } from "@/lib/editOverlay";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
@@ -15,7 +17,7 @@ function defaultBeatOne(analysis: TrackAnalysis) {
 export function BeatGridEditor({ trackId, analysis, onSaved }: {
   trackId: string;
   analysis: TrackAnalysis;
-  onSaved: (analysis: TrackAnalysis) => void;
+  onSaved: (analysis: TrackAnalysis, resolutions: Array<{ opId: string; groupId: string; status: string; message?: string | null }>) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [beats, setBeats] = useState(analysis.beats);
@@ -40,21 +42,34 @@ export function BeatGridEditor({ trackId, analysis, onSaved }: {
     setSaving(true);
     setMessage("");
     try {
-      const response = await fetch(`${API_URL}/api/tracks/${trackId}/beat-grid`, {
+      const anchorDeltas = analysis.beats.flatMap((timeSec, index) => {
+        const deltaSec = beats[index] - timeSec;
+        return Number.isFinite(deltaSec) && Math.abs(deltaSec) > 0.001 ? [{ timeSec, deltaSec }] : [];
+      });
+      const document = await appendEditGroup(trackId, [{
+        type: "beatGrid.set", anchor: { startSec: beats[beatOne], toleranceBeats: 0.5 },
+        payload: { meter, beatOneTimeSec: beats[beatOne], anchorDeltas },
+      }]);
+      const response = await fetch(`${API_URL}/api/tracks/${trackId}/derive`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ beats, meter, beat_one_index: beatOne }),
+        body: JSON.stringify({ schemaVersion: 1, audioHash: trackId,
+          revision: document.revision, operations: document.operations }),
       });
       if (!response.ok) {
         const body = await response.json().catch(() => null);
         throw new Error(body?.detail || "Could not update the beat grid.");
       }
-      const updated = await response.json() as TrackAnalysis;
-      onSaved(updated);
+      const derived = await response.json() as { analysis: TrackAnalysis; resolutions: EditResolution[] };
+      const updated = derived.analysis;
+      onSaved(updated, derived.resolutions);
       setBeats(updated.beats);
       setMeter(Number(updated.meta.time_signature.split("/")[0]) === 3 ? 3 : 4);
       setBeatOne(defaultBeatOne(updated));
-      setMessage("Grid saved. Chords, sections, and strumming were recalculated from the cached stems.");
+      const unresolved = derived.resolutions.filter((item) => item.status === "unresolved");
+      setMessage(unresolved.length
+        ? `Grid edit saved. ${unresolved.length} edit(s) need review; the original analysis was kept.`
+        : "Grid saved. Chords, sections, and strumming were recalculated from the cached stems.");
       setOpen(false);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not update the beat grid.");
@@ -67,7 +82,7 @@ export function BeatGridEditor({ trackId, analysis, onSaved }: {
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div>
         <h2 id="beat-grid-title" className="text-xl font-semibold">Beat grid</h2>
-        <p className="text-sm opacity-75">Correct the bar lines, then rebuild the chord and practice view.</p>
+        <p className="text-sm opacity-75">Correct the bar lines, then rebuild a saved practice view. The original analysis stays unchanged.</p>
       </div>
       <button className="playalong-button" type="button" aria-expanded={open}
         onClick={() => {

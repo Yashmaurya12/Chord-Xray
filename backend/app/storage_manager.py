@@ -1,6 +1,9 @@
 """Local track storage listing and bounded cache cleanup."""
 import logging
+import json
+import os
 import shutil
+import tempfile
 import time
 from pathlib import Path
 
@@ -18,6 +21,51 @@ def _size(folder: Path):
     return sum(item.stat().st_size for item in folder.rglob("*") if item.is_file())
 
 
+def write_base_provenance(track_dir: Path, *, legacy=False):
+    """Write cache history beside analysis.json, never inside or over the analysis."""
+    marker = track_dir / "base-provenance.json"
+    if marker.is_file() and legacy:
+        return
+    value = {
+        "schemaVersion": 1,
+        "kind": "legacy-base" if legacy else "base-v1",
+        "gridEditHistory": "unknown" if legacy else "none",
+        "reason": ("Analysis predates immutable derived results; prior grid edits were not recorded."
+                   if legacy else "Created by the immutable-base analysis worker."),
+    }
+    track_dir.mkdir(parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(prefix=".base-provenance.", suffix=".tmp", dir=track_dir)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(value, handle, ensure_ascii=False, separators=(",", ":"))
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(name, marker)
+        if legacy:
+            analysis = track_dir / "analysis.json"
+            if analysis.is_file():
+                stamp = analysis.stat().st_mtime
+                os.utime(marker, (stamp, stamp))
+    finally:
+        try:
+            os.unlink(name)
+        except FileNotFoundError:
+            pass
+
+
+def mark_legacy_cache_bases():
+    """Mark pre-overlay cache entries with unknown history; leave analysis bytes untouched."""
+    marked = []
+    for folder in _track_dirs():
+        if (folder / "base-provenance.json").is_file():
+            continue
+        write_base_provenance(folder, legacy=True)
+        marked.append(folder.name)
+    if marked:
+        logger.info("legacy_analysis_bases_marked count=%s track_ids=%s", len(marked), marked)
+    return marked
+
+
 def list_storage(active_ids=()):
     active = set(active_ids)
     tracks = []
@@ -29,11 +77,17 @@ def list_storage(active_ids=()):
             meta = data.get("meta", {})
         except (OSError, ValueError):
             meta = {}
+        try:
+            provenance = json.loads((folder / "base-provenance.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            provenance = {"kind": "legacy-base", "gridEditHistory": "unknown"}
         updated = max((file.stat().st_mtime for file in folder.rglob("*") if file.is_file()),
                       default=folder.stat().st_mtime)
         tracks.append({"track_id": folder.name, "title": meta.get("title", folder.name),
                        "duration_sec": meta.get("duration_sec"), "size_bytes": _size(folder),
-                       "updated_at": updated, "active": folder.name in active})
+                       "updated_at": updated, "active": folder.name in active,
+                       "analysis_status": provenance.get("kind"),
+                       "grid_edit_history": provenance.get("gridEditHistory")})
     tracks.sort(key=lambda item: item["updated_at"], reverse=True)
     return {"tracks": tracks, "total_bytes": sum(item["size_bytes"] for item in tracks),
             "max_gb": settings.cache_max_gb, "max_age_days": settings.cache_max_age_days}

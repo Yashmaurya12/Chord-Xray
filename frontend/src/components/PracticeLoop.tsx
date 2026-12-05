@@ -5,18 +5,21 @@ import type { ReactNode } from "react";
 import type { ChordEvent, TrackAnalysis } from "@/types/analysis";
 import { getChord, parseChordName, transposeChord } from "@/lib/chordDatabase";
 import { analyzePracticeLoop } from "@/lib/practiceLoop";
+import { appendEditGroup, foldEffectiveOperations, readTrackEdits, subscribeToEditChanges } from "@/lib/editOverlay";
+import type { EditResolution } from "@/lib/editOverlay";
 import { estimateKey } from "./ChordProgression";
 
 type Arrangement = NonNullable<TrackAnalysis["arrangement"]>;
 
 export function PracticeLoop({
   trackId, chords, bpm, meter, beats, duration, arrangement, boundaries = [], transpose,
-  capo, time, playing, detail, keyEstimate, chromaKey, chordKey, keySource,
+  capo, time, playing, detail, keyEstimate, chromaKey, chordKey, keySource, editResolutions = [],
   onLoop, onCapo, onSeek, onTranspose, onPreviewChord,
 }: {
   trackId: string; chords: ChordEvent[]; bpm: number; meter: string; beats: number[]; duration: number;
   keyEstimate?: string | null; chromaKey?: string | null; chordKey?: string | null;
   keySource?: "chroma" | "chords" | "chroma+chords" | null;
+  editResolutions?: EditResolution[];
   arrangement?: Arrangement | null; boundaries?: number[]; transpose: number; capo: number;
   time: number; playing: boolean; detail: ReactNode;
   onLoop: (start: number, end: number) => void; onCapo: (fret: number) => void;
@@ -36,7 +39,6 @@ export function PracticeLoop({
   const [compare, setCompare] = useState(false);
   const context = useRef<AudioContext | null>(null);
   const lastStroke = useRef("");
-  const storageKey = "chord-xray:repeat-edits:" + trackId;
   const barCount = sequence.length;
   const first = cached ? boundaries[cacheStart] : result.sections[0]?.start;
   const end = cached ? boundaries[cacheStart + barCount] : result.sections[0]?.end;
@@ -71,14 +73,31 @@ export function PracticeLoop({
   const displayCapo = transpose ? result.capo : cached?.capo ?? result.capo;
 
   useEffect(() => {
-    try { setEdits(JSON.parse(localStorage.getItem(storageKey) ?? "{}")); }
-    catch { setEdits({}); }
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const document = await readTrackEdits(trackId);
+        if (cancelled) return;
+        const next: Record<string, string> = {};
+        const unresolved = new Set(editResolutions.filter((item) => item.status === "unresolved").map((item) => item.opId));
+        for (const operation of foldEffectiveOperations(document.operations)) {
+          if (operation.type !== "chord.repeatSet" || unresolved.has(operation.opId)) continue;
+          const key = operation.payload.signature, slot = operation.payload.slot, chord = operation.payload.symbol;
+          if (typeof key === "string" && Number.isInteger(slot) && typeof chord === "string") next[`${key}:${slot}`] = chord;
+        }
+        setEdits(next);
+      } catch { if (!cancelled) setEdits({}); }
+    };
+    void load();
+    const unsubscribe = subscribeToEditChanges(trackId, () => void load());
     return () => {
+      cancelled = true;
+      unsubscribe();
       const audio = context.current;
       context.current = null;
       if (audio && audio.state !== "closed") void audio.close();
     };
-  }, [storageKey]);
+  }, [trackId, editResolutions]);
 
   useEffect(() => {
     if (!playing || phase < 0) { lastStroke.current = ""; return; }
@@ -179,7 +198,9 @@ export function PracticeLoop({
                 <button type="button" className="playalong-button" onClick={() => onLoop(startSec, endSec)}>Loop Section</button>}
             </header>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{section.progression.map((originalChord, bar) => {
-              const chord = transposeChord(originalChord, transpose - capo) ?? originalChord;
+              const sectionSignature = section.progression.join("|");
+              const editedChord = edits[sectionSignature + ":" + bar] ?? originalChord;
+              const chord = transposeChord(editedChord, transpose - capo) ?? editedChord;
               return <div key={`${bar}-${chord}`} className="chord-cell text-center"><strong>{chord}</strong><span>| {bar + 1} |</span></div>;
             })}</div>
             <div className="flex flex-wrap gap-2" role="group" aria-label={`${section.name} strumming pattern`}>
@@ -219,10 +240,20 @@ export function PracticeLoop({
           const count = new Set(sequence.map((_, index) => index === editing ? chord : symbolAt(index))).size;
           if (count > 5 && count > editedCount) { setError("A practice loop can use up to five chord names."); return; }
           const originalChord = transposeChord(chord, -transpose) ?? chord;
+          const targetBars = (cached?.repeat_starts.length ? cached.repeat_starts : [cacheStart])
+            .flatMap((startBar) => {
+              const startSec = boundaries[startBar + editing];
+              const endSec = boundaries[startBar + editing + 1];
+              return startSec !== undefined && endSec !== undefined && endSec > startSec
+                ? [{ startSec, endSec }] : [];
+            });
+          if (!targetBars.length) { setError("The repeated chord time ranges could not be rebuilt."); return; }
           const next = { ...edits, [signature + ":" + editing]: originalChord };
           setEdits(next);
-          try { localStorage.setItem(storageKey, JSON.stringify(next)); }
-          catch { setError("Could not save this edit in your browser."); }
+          void appendEditGroup(trackId, [{ type: "chord.repeatSet",
+            anchor: { ...targetBars[0], toleranceBeats: 0.5 },
+            payload: { signature, slot: editing, sourceSymbol: sequence[editing], symbol: originalChord, targets: targetBars },
+          }]).catch((saveError) => setError(saveError instanceof Error ? saveError.message : "Could not save this edit."));
           setEditing(null);
         }}>
           <label>Sounding chord <input value={draft} onChange={(event) => setDraft(event.target.value)}

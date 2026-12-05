@@ -18,7 +18,8 @@ from app.schemas.track import (
     TrackMeta,
     Vocabulary,
 )
-from app.storage_manager import evict_cache
+from app.storage_manager import evict_cache, write_base_provenance
+from app.services.edit_overlay import invalidate_derived_cache
 from app.services.music_analysis import analyze_stems
 from app.services.guitar_tabs import (assign_guitar_tab, detect_bass_strings, detect_guitar_tuning,
                                      infer_tuning, playable_voicing, verify_onsets)
@@ -334,6 +335,8 @@ def _run_pipeline(job_id: str) -> None:
         temporary = out_path.with_suffix(".tmp")
         temporary.write_text(analysis.model_dump_json(indent=2), encoding="utf-8")
         temporary.replace(out_path)
+        write_base_provenance(out_path.parent)
+        invalidate_derived_cache(track_id)
 
         _update_job(job_id, status=JobStatus.COMPLETED, progress=100.0, stage="completed")
         _preview_path(job_id).unlink(missing_ok=True)

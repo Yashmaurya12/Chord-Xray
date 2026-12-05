@@ -1,70 +1,73 @@
 import json
 import shutil
-from pathlib import Path
 
 import pytest
 from fastapi import HTTPException
 
 from app import main
 from app.config import settings
-from app.schemas.track import BeatGridCorrection
+from app.schemas.track import BeatGridCorrection, TrackAnalysis
 
 
 TRACK_ID = "1ac1eaa627efd95e5f6bf06eececcaaeb32b1db8b167b99efca774cd9e35ccdd"
 
 
-def test_corrected_grid_rebuilds_from_cached_real_song_without_touching_cache(tmp_path, monkeypatch):
-    cache = settings.cache_dir / TRACK_ID
-    analysis_path = cache / "analysis.json"
-    required = [analysis_path, cache / "source.wav", cache / "stems" / "other.mp3",
-                cache / "stems" / "bass.mp3", cache / "stems" / "drums.mp3"]
-    if not all(path.is_file() for path in required):
+def _cached_fixture(tmp_path, monkeypatch):
+    source = settings.cache_dir / TRACK_ID / "analysis.json"
+    if not source.is_file():
         pytest.skip("The cached real-song fixture is not present on this machine")
+    target = tmp_path / "analysis.json"
+    shutil.copyfile(source, target)
+    monkeypatch.setattr(main, "analysis_path_for", lambda _track_id: target)
+    return source, target, target.read_bytes()
 
-    original_json = analysis_path.read_bytes()
-    temp_analysis = tmp_path / "analysis.json"
-    shutil.copyfile(analysis_path, temp_analysis)
-    monkeypatch.setattr(main, "analysis_path_for", lambda _track_id: temp_analysis)
-    current = json.loads(original_json)
-    meter = int(current["meta"]["time_signature"].split("/")[0])
+
+def test_legacy_grid_route_translates_cached_song_edit_to_sparse_overlay(tmp_path, monkeypatch):
+    original_path, temp_analysis, base_bytes = _cached_fixture(tmp_path, monkeypatch)
+    current = TrackAnalysis.model_validate_json(base_bytes)
+    meter = int(current.meta.time_signature.split("/")[0])
     meter = meter if meter in (3, 4) else 4
-    beats = current["beats"]
-    correction = BeatGridCorrection(beats=beats, meter=meter, beat_one_index=0)
+    beats = list(current.beats)
+    if len(beats) > 5:
+        beats[4] += .025
+    captured = {}
 
-    updated = main.correct_beat_grid(TRACK_ID, correction)
+    def fake_derive(track_id, base, operations):
+        captured["track_id"] = track_id
+        captured["base"] = base
+        captured["operations"] = operations
+        return {"analysis": base.model_copy(update={"beats": beats}).model_dump(mode="json")}
 
-    expected_bars = sorted({0.0, current["meta"]["duration_sec"], *[
-        round(beat, 3) for index, beat in enumerate(beats)
-        if index % meter == 0 and 0 < beat < current["meta"]["duration_sec"]
-    ]})
-    assert updated.track_id == TRACK_ID
-    assert updated.meta.time_signature == f"{meter}/4"
-    assert updated.bar_boundaries == expected_bars
-    assert updated.chords
-    assert updated.arrangement and updated.arrangement["sections"]
-    assert updated.notes == main.TrackAnalysis.model_validate_json(original_json).notes
-    assert json.loads(temp_analysis.read_text(encoding="utf-8"))["track_id"] == TRACK_ID
-    assert analysis_path.read_bytes() == original_json
+    monkeypatch.setattr(main, "derive_track", fake_derive)
+    result = main.correct_beat_grid(TRACK_ID, BeatGridCorrection(
+        beats=beats, meter=meter, beat_one_index=0))
+
+    assert result.track_id == TRACK_ID
+    assert result.chords
+    operation = captured["operations"][0]
+    assert operation.type == "beatGrid.set"
+    assert operation.payload["meter"] == meter
+    assert operation.payload["anchorDeltas"][0]["timeSec"] == current.beats[4]
+    assert operation.payload["anchorDeltas"][0]["deltaSec"] == pytest.approx(.025)
+    assert "beats" not in operation.payload
+    assert temp_analysis.read_bytes() == base_bytes
+    assert original_path.read_bytes() == base_bytes
 
 
-def test_failed_grid_rebuild_keeps_cached_real_song_analysis(tmp_path, monkeypatch):
-    cache = settings.cache_dir / TRACK_ID
-    analysis_path = cache / "analysis.json"
-    if not analysis_path.is_file():
-        pytest.skip("The cached real-song fixture is not present on this machine")
-    original = analysis_path.read_bytes()
-    temp_analysis = tmp_path / "analysis.json"
-    shutil.copyfile(analysis_path, temp_analysis)
-    monkeypatch.setattr(main, "analysis_path_for", lambda _track_id: temp_analysis)
-    monkeypatch.setattr(main, "analyze_stems", lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("test failure")))
-    data = json.loads(original)
-    meter = int(data["meta"]["time_signature"].split("/")[0])
+def test_failed_derive_keeps_cached_real_song_analysis_unchanged(tmp_path, monkeypatch):
+    original_path, temp_analysis, base_bytes = _cached_fixture(tmp_path, monkeypatch)
+    current = TrackAnalysis.model_validate_json(base_bytes)
+    meter = int(current.meta.time_signature.split("/")[0])
 
+    def fail(*_args, **_kwargs):
+        raise RuntimeError("test failure")
+
+    monkeypatch.setattr(main, "derive_track", fail)
     with pytest.raises(HTTPException) as error:
         main.correct_beat_grid(TRACK_ID, BeatGridCorrection(
-            beats=data["beats"], meter=meter if meter in (3, 4) else 4, beat_one_index=0))
+            beats=current.beats, meter=meter if meter in (3, 4) else 4, beat_one_index=0))
 
     assert error.value.status_code == 422
-    assert temp_analysis.read_bytes() == original
+    assert temp_analysis.read_bytes() == base_bytes
     assert not temp_analysis.with_suffix(".grid.tmp").exists()
-    assert analysis_path.read_bytes() == original
+    assert original_path.read_bytes() == base_bytes
