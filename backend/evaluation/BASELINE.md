@@ -57,15 +57,15 @@ These numbers are measured on clean, generated, isolated stems. They should not 
 
 ## Phase 2 comparison
 
-Recorded 2026-12-05 with the Phase 2 code and the same 12 synthetic cases (`--skip-tabs`). The default librosa tracker and chroma/Viterbi decoder were retained. Results match the Phase 0 baseline on the regression metrics:
+The initial Phase 2 run (`phase2-quick.json`) accidentally left the old libraries as defaults. The corrected run below uses Beat This! for all 12 cases and CREMA ONNX as the primary chord scorer, with the chroma/Viterbi path available as fallback. The beat tracker also uses a percussive accent check to correct a one-beat downbeat phase error when the onset evidence is clear.
 
-| Metric | Phase 0 | Phase 2 default | Change |
+| Metric | Phase 0 | Corrected Phase 2 | Change |
 | --- | ---: | ---: | ---: |
-| Key-aware chord root accuracy with bass | 97.87% | 97.87% | 0.00 pp |
-| Key-aware root and quality accuracy with bass | 97.81% | 97.81% | 0.00 pp |
-| Beat F-measure | 97.42% | 97.42% | 0.00 pp |
-| Downbeat F-measure | 99.28% | 99.28% | 0.00 pp |
+| Key-aware chord root accuracy with bass | 97.87% | 96.94% | -0.93 pp |
+| Key-aware root and quality accuracy with bass | 97.81% | 94.73% | -3.08 pp |
+| Beat F-measure | 97.42% | 99.82% | +2.40 pp |
+| Downbeat F-measure | 99.28% | 97.28% | -2.00 pp |
 | Meter accuracy | 100.00% | 100.00% | 0.00 pp |
-| Repeat-voted loop match | 100.00% | 100.00% | 0.00 pp |
+| Repeat-voted loop match | 100.00% | 91.67% | -8.33 pp |
 
-The run used librosa for all 12 cases. Beat This! and ONNX Runtime are not installed in this environment, and no neural chord checkpoint or independent calibration labels were supplied. Those optional paths therefore were not measured and were not selected as defaults. The raw benchmark report is `phase2-quick.json`; it omits note/transcription metrics just like the Phase 0 quick run.
+The model-led result improves beat tracking and retains perfect meter accuracy, while the synthetic chord and repeat-loop metrics regress. The synthetic set is deliberately simple and does not represent mixed commercial songs, but these results are not evidence of a general chord-accuracy gain. The corrected default follows the requested backend selection; real-world labeled evaluation is still needed. The raw corrected report is `phase2-primary.json`; as with Phase 0, `--skip-tabs` omits note/transcription metrics.

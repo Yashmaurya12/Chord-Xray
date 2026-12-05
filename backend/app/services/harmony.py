@@ -7,7 +7,7 @@ from app.services.analyzer import chord_to_fingering
 from app.schemas.track import ChordEvent
 from app.services.rhythm import HOP, SR
 from app.services.confidence import calibrate_confidence, load_calibration
-from app.services.neural_chords import neural_posteriors
+from app.services.neural_chords import crema_posteriors, neural_posteriors
 from app.services.arrangement import PITCH_INDEX
 
 SHARPS = "C C# D D# E F F# G G# A A# B".split()
@@ -96,36 +96,72 @@ def _symbol_parts(symbol):
     return (root, quality) if root is not None and quality in QUALITIES else None
 
 
-def _ensemble_neural_scores(scores, features, candidates, names):
-    """Blend optional ONNX posteriors with chroma scores; keep legacy on any issue."""
-    result = neural_posteriors(features, settings.neural_chord_model, settings.neural_chord_labels)
-    if result is None:
+def _crema_symbol_parts(label):
+    if label in ("N", "N.C."):
+        return "N", None
+    if label == "X":
+        return "X", None
+    if ":" not in label:
+        return _symbol_parts(label) or (None, None)
+    root_name, model_quality = label.split(":", 1)
+    root = PITCH_INDEX.get(root_name)
+    quality = {
+        "maj": "", "min": "m", "min7": "m7", "maj6": "", "min6": "m", "minmaj7": "m7",
+        "hdim7": "m7b5", "dim7": "dim",
+    }.get(model_quality, model_quality)
+    return (root, quality) if root is not None else (None, None)
+
+
+def _ensemble_neural_scores(scores, probabilities, labels, frame_hop, boundaries, candidates):
+    """Align CREMA frame probabilities to chord slots and make ONNX the primary score."""
+    if probabilities is None:
         return scores
-    logits, labels = result
     weight = float(np.clip(settings.neural_chord_weight, 0.0, 1.0))
     if not weight:
         return scores
-    mapped = np.zeros((len(features), len(candidates) + 1), dtype=float)
-    model_probabilities = np.exp(logits - logits.max(axis=1, keepdims=True))
-    model_probabilities /= np.maximum(1e-12, model_probabilities.sum(axis=1, keepdims=True))
+    aligned = np.zeros((len(boundaries) - 1, len(labels)), dtype=float)
+    for slot, (start, end) in enumerate(zip(boundaries, boundaries[1:])):
+        low = max(0, int(np.floor(start / frame_hop)))
+        high = min(len(probabilities), max(low + 1, int(np.ceil(end / frame_hop))))
+        if high > low:
+            aligned[slot] = probabilities[low:high].mean(axis=0)
+        elif len(probabilities):
+            aligned[slot] = probabilities[min(len(probabilities) - 1, low)]
+    mapped = np.zeros((len(aligned), len(candidates)), dtype=float)
+    no_chord = np.zeros(len(aligned), dtype=float)
     for model_index, label in enumerate(labels):
-        parsed = _symbol_parts(label)
-        if label == "N.C.":
-            candidate_index = len(candidates)
-        elif parsed:
-            root, quality = parsed
-            candidate_index = next((i for i, (pc, kind, _) in enumerate(candidates)
-                                   if pc == root and kind == quality), None)
+        root, quality = _crema_symbol_parts(str(label))
+        if root in (None, "N", "X"):
+            if root in ("N", "X"):
+                no_chord += aligned[:, model_index]
+            continue
         else:
-            candidate_index = None
-        if candidate_index is not None and model_index < logits.shape[1]:
-            mapped[:, candidate_index] += model_probabilities[:, model_index]
-    mapped /= np.maximum(1e-12, mapped.sum(axis=1, keepdims=True))
-    local = np.column_stack((scores, np.full(len(scores), -0.5)))
-    local = np.exp((local - local.max(axis=1, keepdims=True)) / .18)
+            candidate_index = next((i for i, (pc, kind, _) in enumerate(candidates)
+                                    if pc == root and kind == quality), None)
+            simpler_quality = {"7": "", "maj7": "", "m7": "m"}.get(quality)
+            simple_index = next((i for i, (pc, kind, _) in enumerate(candidates)
+                                if pc == root and kind == simpler_quality), None)
+            if candidate_index is not None and simple_index is not None:
+                simplify = scores[:, simple_index] > scores[:, candidate_index] + .025
+                mapped[simplify, simple_index] += aligned[simplify, model_index]
+                mapped[~simplify, candidate_index] += aligned[~simplify, model_index]
+                continue
+            if candidate_index is None:
+                simple_quality = "m" if quality in ("m", "m7", "m7b5", "m6", "mmaj7") else ""
+                candidate_index = next((i for i, (pc, kind, _) in enumerate(candidates)
+                                        if pc == root and kind == simple_quality), None)
+        if candidate_index is not None:
+            mapped[:, candidate_index] += aligned[:, model_index]
+    if not np.any(mapped):
+        return scores
+    local = np.exp((scores - scores.max(axis=1, keepdims=True)) / .18)
     local /= np.maximum(1e-12, local.sum(axis=1, keepdims=True))
     fused = (1 - weight) * local + weight * mapped
-    return np.log(np.maximum(fused, 1e-12))
+    fallback_no_chord = np.full(len(aligned), .05)
+    fused_no_chord = (1 - weight) * fallback_no_chord + weight * no_chord
+    # Chroma similarity and probability logits have different scales. Log odds
+    # against the model's N/X classes keep the explicit no-chord state calibrated.
+    return np.log(np.maximum(fused, 1e-12)) - np.log(np.maximum(fused_no_chord[:, None], 1e-12))
 
 
 def verify_chord_events(events, bar_chroma, bar_edges, enabled=True, threshold=.62, calibration=None):
@@ -221,7 +257,18 @@ def decode_harmony(guitar, bass, beats, duration, cents, vocabulary="standard", 
     )
     scores[silence] = -.5
     if settings.neural_chord_model and settings.neural_chord_labels:
-        scores = _ensemble_neural_scores(scores, guitar_beats, candidates, names)
+        custom = neural_posteriors(guitar_beats, settings.neural_chord_model, settings.neural_chord_labels)
+        if custom is not None:
+            posteriors, labels = custom
+            posteriors = np.exp(posteriors - posteriors.max(axis=1, keepdims=True))
+            posteriors /= np.maximum(1e-12, posteriors.sum(axis=1, keepdims=True))
+            scores = _ensemble_neural_scores(scores, posteriors, labels, 1.0,
+                                             np.arange(len(guitar_beats) + 1), candidates)
+    elif settings.neural_chord_model:
+        primary = crema_posteriors(guitar, SR, settings.neural_chord_model)
+        if primary is not None:
+            posteriors, labels, frame_hop = primary
+            scores = _ensemble_neural_scores(scores, posteriors, labels, frame_hop, boundaries, candidates)
     decode_scores = np.column_stack((scores, np.where(silence, 1, -.5)))
     intro_count = int(np.count_nonzero(intro))
     path = np.argmax(decode_scores[:intro_count], axis=1).tolist()

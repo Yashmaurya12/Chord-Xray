@@ -19,6 +19,7 @@ type SetupStatus = {
   demo: { available: boolean; path: string; kind: string };
   prefetch: { status: string; stage: string; error?: string | null };
   phase2?: { beat_tracker: string; beat_this_available: boolean; neural_chords_ready: boolean;
+    neural_chords_backend: string; neural_chords_download_on_first_use: boolean; onnxruntime_available: boolean;
     verification_enabled: boolean; calibration_ready: boolean; separator_backend: string;
     separator_model: string; guitar_tuning: string; bass_strings: string | number };
 };
@@ -109,9 +110,11 @@ export default function SetupPage() {
         {details.phase2 && <section className="rounded border border-[#39342f] bg-[#1C1A18] p-4">
           <h2 className="font-medium">Accuracy options</h2>
           <ul className="mt-2 space-y-1 text-sm text-[#c7bfb5]">
-            <li>Beat tracker: {details.phase2.beat_tracker}{details.phase2.beat_tracker === "beat_this" && !details.phase2.beat_this_available ? " (optional package missing; librosa fallback)" : ""}</li>
+            <li>Beat tracker: {details.phase2.beat_tracker}{details.phase2.beat_tracker === "beat_this" && !details.phase2.beat_this_available ? " unavailable; librosa fallback" : ""}</li>
             <li>Chord verification: {details.phase2.verification_enabled ? "on" : "off"}</li>
-            <li>Neural chord model: {details.phase2.neural_chords_ready ? "ready" : "not configured; chroma/Viterbi fallback"}</li>
+            <li>Chord model: {details.phase2.neural_chords_ready ? `${details.phase2.neural_chords_backend} ready`
+              : details.phase2.neural_chords_download_on_first_use && details.phase2.onnxruntime_available
+                ? "CREMA ONNX downloads on first analysis" : "ONNX unavailable; chroma/Viterbi fallback"}</li>
             <li>Confidence calibration: {details.phase2.calibration_ready ? "loaded" : "not loaded; raw confidence only"}</li>
             <li>Separator: {details.phase2.separator_backend} / {details.phase2.separator_model}</li>
             <li>Tuning: {details.phase2.guitar_tuning}; bass strings: {details.phase2.bass_strings}</li>

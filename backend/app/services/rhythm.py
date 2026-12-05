@@ -6,7 +6,7 @@ import logging
 import librosa
 import numpy as np
 
-from app.config import settings
+from app.config import select_device, settings
 
 HOP = 512
 SR = 22050
@@ -36,7 +36,8 @@ def _beat_this(checkpoint: str, device: str, dbn: bool):
 
 def _track_with_beat_this(audio: np.ndarray):
     try:
-        model = _beat_this(settings.beat_this_checkpoint, settings.device, settings.beat_this_dbn)
+        device = select_device() if settings.device == "auto" else settings.device
+        model = _beat_this(settings.beat_this_checkpoint, device, settings.beat_this_dbn)
         # Beat This! returns (beat times, downbeat times), both in seconds.
         beats, downbeats = model(np.asarray(audio, dtype=np.float32), SR)
         beats = np.asarray(beats, dtype=float).reshape(-1)
@@ -62,7 +63,10 @@ def _meter_from_downbeats(beats: np.ndarray, downbeats: np.ndarray, accents: np.
     if len(spacings) >= 2:
         counts = {meter: int(np.count_nonzero(spacings == meter)) for meter in (3, 4)}
         if counts[3] != counts[4]:
-            return (3 if counts[3] > counts[4] else 4), 0
+            meter = 3 if counts[3] > counts[4] else 4
+            phases = beat_indexes % meter
+            phase_counts = np.bincount(phases, minlength=meter)
+            return meter, int(np.argmax(phase_counts))
     scores = []
     for candidate in (3, 4):
         values = accents[np.minimum(beat_frames, len(accents) - 1)]
@@ -73,6 +77,28 @@ def _meter_from_downbeats(beats: np.ndarray, downbeats: np.ndarray, accents: np.
                 scores.append((score + (.12 if candidate == 4 else 0), candidate, phase))
     _, meter, phase = max(scores, default=(0.0, 4, 0))
     return meter, phase
+
+
+def _accent_phase(beats: np.ndarray, audio: np.ndarray, meter: int) -> int | None:
+    """Resolve a one-beat downbeat phase error using clear low-frequency attacks."""
+    if len(beats) < meter * 3:
+        return None
+    intervals = np.diff(beats)
+    intervals = intervals[(intervals > .2) & (intervals < 1.5)]
+    if not len(intervals):
+        return None
+    window = max(1, round(min(.09, float(np.median(intervals)) * .2) * SR))
+    levels = np.zeros(len(beats), dtype=float)
+    for index, start in enumerate(beats):
+        first = max(0, round(float(start) * SR))
+        chunk = audio[first:min(len(audio), first + window)]
+        if len(chunk):
+            levels[index] = float(np.sqrt(np.mean(np.square(chunk))))
+    means = np.asarray([levels[phase::meter].mean() for phase in range(meter)])
+    ordered = np.sort(means)
+    if ordered[-1] <= 1e-6 or (ordered[-1] - ordered[-2]) / ordered[-1] < .2:
+        return None
+    return int(np.argmax(means))
 
 
 def estimate_reference_cents(guitar: np.ndarray) -> float:
@@ -111,8 +137,11 @@ def track_rhythm(drums: np.ndarray, guitar: np.ndarray, duration: float,
         intervals = intervals[(intervals > 0.2) & (intervals < 1.5)]
         bpm = 60 / float(np.median(intervals)) if len(intervals) else 120.0
         beat_frames = librosa.time_to_frames(beats, sr=SR, hop_length=HOP)
-        meter, _ = _meter_from_downbeats(beats, downbeats, strength, beat_frames)
-        starts = downbeats
+        meter, phase = _meter_from_downbeats(beats, downbeats, strength, beat_frames)
+        acoustic_phase = _accent_phase(beats, percussion, meter)
+        if acoustic_phase is not None:
+            phase = acoustic_phase
+        starts = beats[phase::meter]
         selected_tracker = "beat_this"
     else:
         tempo, frames = librosa.beat.beat_track(onset_envelope=strength, sr=SR, hop_length=HOP)

@@ -4,8 +4,8 @@ from app.schemas.track import ChordEvent, StemUrls
 from app.services.confidence import calibrate_confidence, fit_isotonic_calibration
 from app.services.fretboard import GUITAR_TUNINGS, get_candidates, solve_fretboard_viterbi
 from app.services.guitar_tabs import detect_bass_strings, detect_guitar_tuning
-from app.services.harmony import verify_chord_events
-from app.services.neural_chords import neural_posteriors
+from app.services.harmony import _crema_symbol_parts, _ensemble_neural_scores, verify_chord_events
+from app.services.neural_chords import CREMA_LABELS, crema_posteriors, neural_posteriors
 from app.services import rhythm, separator
 
 
@@ -21,6 +21,16 @@ def test_downbeat_spacing_detects_three_four():
     beats = np.arange(18, dtype=float) * .5
     meter, phase = rhythm._meter_from_downbeats(beats, beats[::3], np.ones(100), np.arange(18))
     assert (meter, phase) == (3, 0)
+
+
+def test_clear_attack_phase_corrects_beat_this_downbeat_offset():
+    beats = np.arange(16, dtype=float) * .5
+    audio = np.zeros(round(8 * rhythm.SR), dtype=np.float32)
+    for beat_index, beat in enumerate(beats):
+        start = round(beat * rhythm.SR)
+        amplitude = .8 if beat_index % 4 == 0 else .2
+        audio[start:start + 600] = amplitude
+    assert rhythm._accent_phase(beats, audio, 4) == 0
 
 
 def test_chord_verification_adds_residual_and_keeps_alternatives():
@@ -48,6 +58,39 @@ def test_isotonic_confidence_calibration_is_monotonic():
 
 def test_unconfigured_neural_model_is_a_safe_noop(tmp_path):
     assert neural_posteriors(np.zeros((4, 12)), tmp_path / "model.onnx", tmp_path / "labels.json") is None
+
+
+def test_primary_analysis_backends_default_to_beat_this_and_onnx():
+    from app.config import settings
+    assert settings.beat_tracker == "beat_this"
+    assert settings.neural_chord_model.name == "crema_chords.onnx"
+    assert settings.neural_chord_weight == 1.0
+
+
+def test_crema_vocabulary_and_symbol_mapping():
+    assert len(CREMA_LABELS) == 170
+    assert CREMA_LABELS == tuple(sorted(CREMA_LABELS[:-2])) + ("N", "X")
+    assert _crema_symbol_parts("C:maj") == (0, "")
+    assert _crema_symbol_parts("A:min7") == (9, "m7")
+    assert _crema_symbol_parts("N") == ("N", None)
+
+
+def test_onnx_posteriors_drive_chord_scores_at_default_weight(monkeypatch):
+    from app.config import settings
+    monkeypatch.setattr(settings, "neural_chord_weight", 1.0)
+    labels = ["C:maj", "G:maj", "N", "X"]
+    probabilities = np.asarray([[.02, .95, .02, .01]])
+    candidates = [(0, "", {0, 4, 7}), (7, "", {7, 11, 2})]
+    fused = _ensemble_neural_scores(np.asarray([[.99, .01]]), probabilities, labels,
+                                    1., [0., 1.], candidates)
+    assert int(np.argmax(fused[0])) == 1
+
+
+def test_crema_inference_failure_returns_fallback(monkeypatch, tmp_path):
+    def missing(*_args, **_kwargs):
+        raise RuntimeError("test missing model")
+    monkeypatch.setattr("app.services.neural_chords._ensure_crema_model", missing)
+    assert crema_posteriors(np.zeros(44100, dtype=np.float32), 44100, tmp_path / "model.onnx") is None
 
 
 def test_tuning_and_five_string_bass_detection():

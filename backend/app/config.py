@@ -17,12 +17,12 @@ class Settings(BaseSettings):
     arrangement_review_token: str = ""
     demucs_model: str = "htdemucs"
     separator_backend: str = "demucs"
-    beat_tracker: str = "librosa"
+    beat_tracker: str = "beat_this"
     beat_this_checkpoint: str = "final0"
     beat_this_dbn: bool = False
-    neural_chord_model: Path | None = None
+    neural_chord_model: Path | None = Path(__file__).resolve().parent / "storage" / "models" / "crema_chords.onnx"
     neural_chord_labels: Path | None = None
-    neural_chord_weight: float = 0.25
+    neural_chord_weight: float = 1.0
     verify_chords: bool = True
     chord_residual_threshold: float = 0.62
     confidence_calibration: Path | None = None
@@ -147,9 +147,13 @@ def dependency_status() -> dict:
         "phase2": {
             "beat_tracker": settings.beat_tracker,
             "beat_this_available": has_beat_this,
-            "neural_chords_ready": bool(settings.neural_chord_model and settings.neural_chord_labels
-                                         and settings.neural_chord_model.is_file()
-                                         and settings.neural_chord_labels.is_file() and has_onnxruntime),
+            "neural_chords_backend": "crema_onnx" if not settings.neural_chord_labels else "custom_onnx",
+            "onnxruntime_available": has_onnxruntime,
+            "neural_chords_ready": bool(settings.neural_chord_model
+                                         and settings.neural_chord_model.is_file() and has_onnxruntime),
+            "neural_chords_download_on_first_use": bool(settings.neural_chord_model
+                                                        and not settings.neural_chord_model.is_file()
+                                                        and not settings.neural_chord_labels),
             "verification_enabled": settings.verify_chords,
             "calibration_ready": bool(settings.confidence_calibration and settings.confidence_calibration.is_file()),
             "separator_backend": settings.separator_backend,

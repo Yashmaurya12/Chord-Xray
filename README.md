@@ -104,12 +104,12 @@ Backend settings use the `CHORD_XRAY_` environment prefix. Common options:
 | `CHORD_XRAY_CACHE_DIR` | Analysis and stem cache | `backend/app/storage/cache` |
 | `CHORD_XRAY_DEMUCS_MODEL` | Separation model (`htdemucs`, `htdemucs_ft`, or `htdemucs_6s`) | `htdemucs` |
 | `CHORD_XRAY_SEPARATOR_BACKEND` | Registered separation adapter | `demucs` |
-| `CHORD_XRAY_BEAT_TRACKER` | Beat backend (`librosa` or optional `beat_this`) | `librosa` |
+| `CHORD_XRAY_BEAT_TRACKER` | Beat backend (`beat_this` or fallback `librosa`) | `beat_this` |
 | `CHORD_XRAY_BEAT_THIS_CHECKPOINT` | Beat This! checkpoint name or local file | `final0` |
 | `CHORD_XRAY_BEAT_THIS_DBN` | Request optional DBN postprocessing (requires a compatible madmom install) | `false` |
-| `CHORD_XRAY_NEURAL_CHORD_MODEL` | Optional ONNX chord model path | unset |
-| `CHORD_XRAY_NEURAL_CHORD_LABELS` | JSON labels matching the ONNX output classes | unset |
-| `CHORD_XRAY_NEURAL_CHORD_WEIGHT` | Posterior blend weight from 0 to 1 | `0.25` |
+| `CHORD_XRAY_NEURAL_CHORD_MODEL` | ONNX chord model path; CREMA model is downloaded there on first use when missing | `backend/app/storage/models/crema_chords.onnx` |
+| `CHORD_XRAY_NEURAL_CHORD_LABELS` | Optional JSON labels for a custom chroma-input ONNX model; leave unset for CREMA | unset |
+| `CHORD_XRAY_NEURAL_CHORD_WEIGHT` | ONNX posterior weight from 0 to 1; 1 makes CREMA the primary chord scorer | `1.0` |
 | `CHORD_XRAY_VERIFY_CHORDS` | Add chroma residual and low-confidence flags | `true` |
 | `CHORD_XRAY_CHORD_RESIDUAL_THRESHOLD` | Residual above which a chord slot is flagged | `0.62` |
 | `CHORD_XRAY_CONFIDENCE_CALIBRATION` | Optional isotonic calibration JSON path | unset |
@@ -132,9 +132,9 @@ The frontend uses `NEXT_PUBLIC_API_URL` to find the backend when needed. The Spo
 
 ### Phase 2 accuracy options
 
-Librosa remains the default beat tracker. To try the optional Beat This! adapter, install its package and set `CHORD_XRAY_BEAT_TRACKER=beat_this`; it can download the configured checkpoint on first use. If the package, checkpoint, or inference fails, the analyzer logs the reason and uses librosa. The optional DBN mode follows Beat This!'s documented madmom postprocessor and is off by default. The synthetic benchmark records which tracker actually ran; keep librosa as the default unless labeled evaluation shows a gain. [Beat This! inference API](https://github.com/CPJKU/beat_this).
+Beat This! is the default beat and downbeat tracker. Its `final0` checkpoint downloads on first use. If Beat This!, its checkpoint, or inference is unavailable, the analyzer logs the reason and falls back to librosa. Set `CHORD_XRAY_BEAT_TRACKER=librosa` to explicitly use the fallback. DBN postprocessing is off by default. [Beat This! inference API](https://github.com/CPJKU/beat_this).
 
-The chroma/Viterbi decoder remains the normal chord source. Neural fusion is opt-in and needs both `onnxruntime` and a user-supplied ONNX model plus a JSON label list, for example `{"labels":["C","Am","F","G","N.C."]}`. The model input is a beat-synchronous sequence with 12 chroma values per step (`[steps,12]` or `[1,steps,12]`); its output must contain one logit row per step and one column per label. Missing files, an unsupported model shape, or inference errors are logged and fall back to chroma/Viterbi. No neural checkpoint is bundled, and the current benchmark does not show a neural-model gain.
+CREMA ONNX is the default chord recognizer. On first analysis, Chord X-Ray downloads its 2.7 MB model from a pinned Hugging Face revision into the model cache, verifies SHA-256, then atomically installs it. ONNX chord probabilities drive the chord decoder by default; key-aware Viterbi smoothing remains applied after recognition. If ONNX Runtime, model download, or inference is unavailable, the analyzer logs the reason and falls back to the chroma/Viterbi chord recognizer. Set `CHORD_XRAY_NEURAL_CHORD_WEIGHT` below `1.0` to blend the CREMA probabilities with chroma scores, or set `CHORD_XRAY_NEURAL_CHORD_LABELS` to use a custom chroma-input ONNX model. The CREMA model is BSD-2-Clause; attribution and license details are in the model card. [CREMA ONNX model](https://huggingface.co/thebluescreen/crema-chords-onnx), [ONNX Runtime](https://onnxruntime.ai/).
 
 Chord verification compares each chosen slot with the matching bar's observed chroma. It adds `verification_residual` and `low_confidence`, preserves the selected chord, and retains up to three alternatives. Existing `confidence` remains the raw value; `raw_confidence` makes that explicit. `calibrated_confidence` is only populated when a calibration file is configured. To fit one from labeled samples, provide JSON such as `{"samples":[{"raw_confidence":0.7,"correct":true},{"raw_confidence":0.4,"correct":false}]}` and run `python -m evaluation.calibrate_confidence samples.json --output calibration.json`. Calibration is only as representative as its labeled examples; no calibration curve is bundled because no independent labeled real-song set is currently available.
 
