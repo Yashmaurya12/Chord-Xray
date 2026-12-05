@@ -1,0 +1,145 @@
+{
+  "$defs": {
+    "Bar": {
+      "additionalProperties": false,
+      "properties": {
+        "bar": {
+          "maximum": 8,
+          "minimum": 1,
+          "title": "Bar",
+          "type": "integer"
+        },
+        "chord": {
+          "title": "Chord",
+          "type": "string"
+        },
+        "shape": {
+          "title": "Shape",
+          "type": "string"
+        }
+      },
+      "required": [
+        "bar",
+        "chord",
+        "shape"
+      ],
+      "title": "Bar",
+      "type": "object"
+    },
+    "Section": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "progression": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Progression",
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "progression"
+      ],
+      "title": "Section",
+      "type": "object"
+    },
+    "Strumming": {
+      "additionalProperties": false,
+      "properties": {
+        "pattern": {
+          "title": "Pattern",
+          "type": "string"
+        },
+        "feel": {
+          "title": "Feel",
+          "type": "string"
+        },
+        "note": {
+          "title": "Note",
+          "type": "string"
+        }
+      },
+      "required": [
+        "pattern",
+        "feel",
+        "note"
+      ],
+      "title": "Strumming",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "key": {
+      "title": "Key",
+      "type": "string"
+    },
+    "capo": {
+      "maximum": 7,
+      "minimum": 0,
+      "title": "Capo",
+      "type": "integer"
+    },
+    "loop_length_bars": {
+      "maximum": 8,
+      "minimum": 0,
+      "title": "Loop Length Bars",
+      "type": "integer"
+    },
+    "progression": {
+      "items": {
+        "$ref": "#/$defs/Bar"
+      },
+      "maxItems": 8,
+      "title": "Progression",
+      "type": "array"
+    },
+    "unique_chords": {
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 5,
+      "title": "Unique Chords",
+      "type": "array"
+    },
+    "strumming": {
+      "$ref": "#/$defs/Strumming"
+    },
+    "sections": {
+      "items": {
+        "$ref": "#/$defs/Section"
+      },
+      "title": "Sections",
+      "type": "array"
+    },
+    "confidence": {
+      "maximum": 1.0,
+      "minimum": 0.0,
+      "title": "Confidence",
+      "type": "number"
+    },
+    "notes": {
+      "maxLength": 1000,
+      "title": "Notes",
+      "type": "string"
+    }
+  },
+  "required": [
+    "key",
+    "capo",
+    "loop_length_bars",
+    "progression",
+    "unique_chords",
+    "strumming",
+    "sections",
+    "confidence",
+    "notes"
+  ],
+  "title": "Review",
+  "type": "object"
+}

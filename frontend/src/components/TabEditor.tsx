@@ -1,0 +1,71 @@
+"use client";
+
+import { useState } from "react";
+import type { NoteEvent } from "@/types/analysis";
+
+const OPEN_STRINGS = [64, 59, 55, 50, 45, 40];
+const PITCH_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+
+export function TabEditor({ notes, time, duration, onSave }: {
+  notes: NoteEvent[]; time: number; duration: number; onSave: (source: NoteEvent, note: NoteEvent | null) => void;
+}) {
+  const [selected, setSelected] = useState<NoteEvent | null>(null);
+  const [message, setMessage] = useState("");
+  const nearby = notes.filter((note) => note.end_sec >= Math.max(0, time - 2) && note.start_sec <= time + 8).slice(0, 32);
+
+  return <details className="studio-panel">
+    <summary className="cursor-pointer font-semibold">Edit guitar tab</summary>
+    <button type="button" className="playalong-button mt-2" onClick={() => {
+      const start = Math.min(Math.max(0, time), Math.max(0, duration - .25));
+      setSelected({ id: "user-" + crypto.randomUUID(), midi: 64, start_sec: start,
+        end_sec: Math.min(duration, start + .25), string: 1, fret: 0, pitch_name: "E4", velocity: .75 });
+      setMessage("");
+    }}>Add note at playhead</button>
+    <p className="my-2 text-sm text-[#c7bfb5]">Near the playhead · standard tuning, before transposition and capo.</p>
+    {nearby.length ? <ul className="flex flex-wrap gap-2">
+      {nearby.map((note) => <li key={note.id}><button type="button" className="playalong-button" onClick={() => {
+        setSelected(note);
+        setMessage("");
+      }}>
+        {note.start_sec.toFixed(2)}s · {note.pitch_name} · {note.string}/{note.fret}
+        {note.confidence != null && <> · {Math.round(note.confidence * 100)}%</>}
+        {note.technique && <> · {note.technique}</>}
+      </button></li>)}
+    </ul> : <p className="text-sm">No nearby notes.</p>}
+    {selected && <form key={selected.id} className="mt-3 flex flex-wrap items-end gap-2" onSubmit={(event) => {
+      event.preventDefault();
+      const data = new FormData(event.currentTarget);
+      const start_sec = Number(data.get("start"));
+      const end_sec = Number(data.get("end"));
+      const string = Number(data.get("string"));
+      const fret = Number(data.get("fret"));
+      if (!(start_sec >= 0 && end_sec > start_sec && end_sec <= duration) ||
+        !Number.isInteger(string) || string < 1 || string > 6 || !Number.isInteger(fret) || fret < 0 || fret > 24) {
+        setMessage("Check the note timing, string, and fret.");
+        return;
+      }
+      const midi = OPEN_STRINGS[string - 1] + fret;
+      onSave(selected, { ...selected, start_sec, end_sec, midi, string, fret,
+        pitch_name: PITCH_NAMES[midi % 12] + (Math.floor(midi / 12) - 1), confidence: null, technique: null });
+      setSelected(null);
+      setMessage("Note updated.");
+    }}>
+      {[["start", "Start (s)", selected.start_sec, 0, duration, "any"],
+        ["end", "End (s)", selected.end_sec, 0, duration, "any"],
+        ["string", "String", selected.string, 1, 6, 1],
+        ["fret", "Fret", selected.fret, 0, 24, 1]].map(([name, label, value, min, max, step]) =>
+        <label key={name} className="flex flex-col gap-1 text-sm">{label}
+          <input className="w-24 rounded border border-[#655b51] bg-[#141312] p-2" type="number"
+            name={String(name)} defaultValue={value} min={min} max={max} step={step} required />
+        </label>)}
+      <button className="playalong-button" type="submit">Save note</button>
+      {notes.some((note) => note.id === selected.id) && <button className="playalong-button" type="button" onClick={() => {
+        onSave(selected, null);
+        setSelected(null);
+        setMessage("Note removed.");
+      }}>Remove note</button>}
+      <button className="playalong-button" type="button" onClick={() => setSelected(null)}>Cancel</button>
+    </form>}
+    {message && <p className="mt-2 text-sm" role="status">{message}</p>}
+  </details>;
+}

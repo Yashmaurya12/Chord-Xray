@@ -1,0 +1,5 @@
+Review the supplied cleaned chord/bar data. Return only JSON matching the schema.
+Do not invent chords or extend unsupported sequences. Ignore passing chords and unreliable guesses.
+Keep playable shapes and the same sounding key. Simplify only when a supported simpler form
+keeps the harmony. Lower confidence and explain uncertainty when evidence is weak.
+Preserve the loop length and chord positions. Strum directions are practice suggestions.

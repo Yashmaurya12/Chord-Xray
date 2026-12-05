@@ -1,0 +1,42 @@
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: chord-xray-backend
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./backend/app/storage:/app/app/storage
+    environment:
+      - CHORD_XRAY_STORAGE_DIR=/app/app/storage
+      - CHORD_XRAY_DEMUCS_MODEL=${CHORD_XRAY_DEMUCS_MODEL:-htdemucs}
+      - CHORD_XRAY_DEVICE=${CHORD_XRAY_DEVICE:-auto}
+      - CHORD_XRAY_QUEUE_CONCURRENCY=${CHORD_XRAY_QUEUE_CONCURRENCY:-1}
+      - CHORD_XRAY_CACHE_MAX_GB=${CHORD_XRAY_CACHE_MAX_GB:-10}
+      - CHORD_XRAY_CACHE_MAX_AGE_DAYS=${CHORD_XRAY_CACHE_MAX_AGE_DAYS:-90}
+      - CHORD_XRAY_PREFETCH_MODEL_ON_START=${CHORD_XRAY_PREFETCH_MODEL_ON_START:-true}
+      - CHORD_XRAY_CORS_ORIGINS=http://localhost:3000
+    restart: unless-stopped
+
+  frontend:
+    image: node:22-alpine
+    container_name: chord-xray-frontend
+    working_dir: /app
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./frontend:/app
+      - frontend_node_modules:/app/node_modules
+    environment:
+      - NEXT_PUBLIC_API_URL=http://localhost:8000
+      - SPOTIFY_CLIENT_ID
+      - SPOTIFY_CLIENT_SECRET
+      - SPOTIFY_MARKET
+    command: sh -c "npm install && npm run dev"
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+volumes:
+  frontend_node_modules:

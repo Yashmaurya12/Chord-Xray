@@ -1,0 +1,381 @@
+{
+  "dataset": "Synthetic isolated stems",
+  "results": [
+    {
+      "id": "open-pop",
+      "estimated_bpm": 103.4,
+      "estimated_meter": 4,
+      "beat_f_measure": 0.9787234042553191,
+      "downbeat_f_measure": 1.0,
+      "meter_accuracy": 1.0,
+      "legacy": {
+        "root": 0.9819494584837545,
+        "root_and_quality": 0.9819494584837545
+      },
+      "key_aware_no_bass": {
+        "root": 0.9819494584837545,
+        "root_and_quality": 0.9819494584837545
+      },
+      "key_aware_bass": {
+        "root": 0.9819494584837545,
+        "root_and_quality": 0.9819494584837545
+      },
+      "legacy_exact_loop": true,
+      "repeat_voted_loop": true,
+      "stage_runtime_seconds": {
+        "fixture_generation": 0.0520867999875918,
+        "legacy_analysis": 2.936225999961607,
+        "rhythm": 0.21742599998833612,
+        "harmony": 0.40132760000415146,
+        "arrangement": 0.0016814000555314124
+      }
+    },
+    {
+      "id": "minor-pop",
+      "estimated_bpm": 117.5,
+      "estimated_meter": 4,
+      "beat_f_measure": 0.9894736842105264,
+      "downbeat_f_measure": 1.0,
+      "meter_accuracy": 1.0,
+      "legacy": {
+        "root": 0.9798792756539235,
+        "root_and_quality": 0.9798792756539235
+      },
+      "key_aware_no_bass": {
+        "root": 0.9798792756539235,
+        "root_and_quality": 0.9798792756539235
+      },
+      "key_aware_bass": {
+        "root": 0.9798792756539235,
+        "root_and_quality": 0.9798792756539235
+      },
+      "legacy_exact_loop": true,
+      "repeat_voted_loop": true,
+      "stage_runtime_seconds": {
+        "fixture_generation": 0.04589130001841113,
+        "legacy_analysis": 0.2189488000003621,
+        "rhythm": 0.1951839000103064,
+        "harmony": 0.376281899982132,
+        "arrangement": 0.0015143000055104494
+      }
+    },
+    {
+      "id": "bright-rock",
+      "estimated_bpm": 129.2,
+      "estimated_meter": 4,
+      "beat_f_measure": 0.9894736842105264,
+      "downbeat_f_measure": 1.0,
+      "meter_accuracy": 1.0,
+      "legacy": {
+        "root": 0.9688888888888889,
+        "root_and_quality": 0.9688888888888889
+      },
+      "key_aware_no_bass": {
+        "root": 0.9688888888888889,
+        "root_and_quality": 0.9688888888888889
+      },
+      "key_aware_bass": {
+        "root": 0.9688888888888889,
+        "root_and_quality": 0.9688888888888889
+      },
+      "legacy_exact_loop": true,
+      "repeat_voted_loop": true,
+      "stage_runtime_seconds": {
+        "fixture_generation": 0.046994500036817044,
+        "legacy_analysis": 0.2055145000340417,
+        "rhythm": 0.194019999995362,
+        "harmony": 0.34236099995905533,
+        "arrangement": 0.0016536000184714794
+      }
+    },
+    {
+      "id": "slow-ballad",
+      "estimated_bpm": 76.0,
+      "estimated_meter": 4,
+      "beat_f_measure": 0.9438202247191011,
+      "downbeat_f_measure": 0.9565217391304348,
+      "meter_accuracy": 1.0,
+      "legacy": {
+        "root": 0.9854881266490765,
+        "root_and_quality": 0.9854881266490765
+      },
+      "key_aware_no_bass": {
+        "root": 0.9670184696569921,
+        "root_and_quality": 0.9670184696569921
+      },
+      "key_aware_bass": {
+        "root": 0.9854881266490765,
+        "root_and_quality": 0.9854881266490765
+      },
+      "legacy_exact_loop": true,
+      "repeat_voted_loop": true,
+      "stage_runtime_seconds": {
+        "fixture_generation": 0.07041889999527484,
+        "legacy_analysis": 0.28803629998583347,
+        "rhythm": 0.2903785000089556,
+        "harmony": 0.4958035000017844,
+        "arrangement": 0.0012907000491395593
+      }
+    },
+    {
+      "id": "blues-turn",
+      "estimated_bpm": 92.3,
+      "estimated_meter": 4,
+      "beat_f_measure": 0.9894736842105264,
+      "downbeat_f_measure": 1.0,
+      "meter_accuracy": 1.0,
+      "legacy": {
+        "root": 0.9888178913738019,
+        "root_and_quality": 0.0
+      },
+      "key_aware_no_bass": {
+        "root": 0.9888178913738019,
+        "root_and_quality": 0.9888178913738019
+      },
+      "key_aware_bass": {
+        "root": 0.9888178913738019,
+        "root_and_quality": 0.9888178913738019
+      },
+      "legacy_exact_loop": false,
+      "repeat_voted_loop": true,
+      "stage_runtime_seconds": {
+        "fixture_generation": 0.07219459995394573,
+        "legacy_analysis": 0.2288144000340253,
+        "rhythm": 0.23177259997464716,
+        "harmony": 0.41809099999954924,
+        "arrangement": 0.0015758999506942928
+      }
+    },
+    {
+      "id": "soul-sevenths",
+      "estimated_bpm": 89.1,
+      "estimated_meter": 4,
+      "beat_f_measure": 0.967741935483871,
+      "downbeat_f_measure": 1.0,
+      "meter_accuracy": 1.0,
+      "legacy": {
+        "root": 0.9862595419847329,
+        "root_and_quality": 0.18931297709923664
+      },
+      "key_aware_no_bass": {
+        "root": 0.966412213740458,
+        "root_and_quality": 0.966412213740458
+      },
+      "key_aware_bass": {
+        "root": 0.966412213740458,
+        "root_and_quality": 0.966412213740458
+      },
+      "legacy_exact_loop": false,
+      "repeat_voted_loop": true,
+      "stage_runtime_seconds": {
+        "fixture_generation": 0.07284869998693466,
+        "legacy_analysis": 0.2527154000126757,
+        "rhythm": 0.23136880004312843,
+        "harmony": 0.43366370000876486,
+        "arrangement": 0.0013272000360302627
+      }
+    },
+    {
+      "id": "suspended",
+      "estimated_bpm": 95.7,
+      "estimated_meter": 4,
+      "beat_f_measure": 0.9894736842105264,
+      "downbeat_f_measure": 1.0,
+      "meter_accuracy": 1.0,
+      "legacy": {
+        "root": 0.9866666666666667,
+        "root_and_quality": 0.9816666666666667
+      },
+      "key_aware_no_bass": {
+        "root": 0.9866666666666667,
+        "root_and_quality": 0.9816666666666667
+      },
+      "key_aware_bass": {
+        "root": 0.9866666666666667,
+        "root_and_quality": 0.9816666666666667
+      },
+      "legacy_exact_loop": true,
+      "repeat_voted_loop": true,
+      "stage_runtime_seconds": {
+        "fixture_generation": 0.05382049997569993,
+        "legacy_analysis": 0.2364555000094697,
+        "rhythm": 0.2223389000282623,
+        "harmony": 0.4113581999554299,
+        "arrangement": 0.001445600006263703
+      }
+    },
+    {
+      "id": "minor-rock",
+      "estimated_bpm": 123.0,
+      "estimated_meter": 4,
+      "beat_f_measure": 0.9782608695652174,
+      "downbeat_f_measure": 0.9565217391304348,
+      "meter_accuracy": 1.0,
+      "legacy": {
+        "root": 0.9809322033898306,
+        "root_and_quality": 0.9809322033898306
+      },
+      "key_aware_no_bass": {
+        "root": 0.9745762711864406,
+        "root_and_quality": 0.972457627118644
+      },
+      "key_aware_bass": {
+        "root": 0.9745762711864406,
+        "root_and_quality": 0.972457627118644
+      },
+      "legacy_exact_loop": true,
+      "repeat_voted_loop": true,
+      "stage_runtime_seconds": {
+        "fixture_generation": 0.04189699998823926,
+        "legacy_analysis": 0.20621199999004602,
+        "rhythm": 0.18920949997846037,
+        "harmony": 0.3340155999758281,
+        "arrangement": 0.0015487999771721661
+      }
+    },
+    {
+      "id": "flat-key",
+      "estimated_bpm": 107.7,
+      "estimated_meter": 4,
+      "beat_f_measure": 0.9565217391304348,
+      "downbeat_f_measure": 1.0,
+      "meter_accuracy": 1.0,
+      "legacy": {
+        "root": 0.9812382739212008,
+        "root_and_quality": 0.9812382739212008
+      },
+      "key_aware_no_bass": {
+        "root": 0.900562851782364,
+        "root_and_quality": 0.900562851782364
+      },
+      "key_aware_bass": {
+        "root": 0.9812382739212008,
+        "root_and_quality": 0.9812382739212008
+      },
+      "legacy_exact_loop": true,
+      "repeat_voted_loop": true,
+      "stage_runtime_seconds": {
+        "fixture_generation": 0.04673540004296228,
+        "legacy_analysis": 0.21359119995031506,
+        "rhythm": 0.20927420002408326,
+        "harmony": 0.3786848000017926,
+        "arrangement": 0.001651099999435246
+      }
+    },
+    {
+      "id": "sharp-key",
+      "estimated_bpm": 112.3,
+      "estimated_meter": 4,
+      "beat_f_measure": 0.967741935483871,
+      "downbeat_f_measure": 1.0,
+      "meter_accuracy": 1.0,
+      "legacy": {
+        "root": 0.9807321772639692,
+        "root_and_quality": 0.9807321772639692
+      },
+      "key_aware_no_bass": {
+        "root": 0.9807321772639692,
+        "root_and_quality": 0.9807321772639692
+      },
+      "key_aware_bass": {
+        "root": 0.9807321772639692,
+        "root_and_quality": 0.9807321772639692
+      },
+      "legacy_exact_loop": true,
+      "repeat_voted_loop": true,
+      "stage_runtime_seconds": {
+        "fixture_generation": 0.0442691000062041,
+        "legacy_analysis": 0.20939580001868308,
+        "rhythm": 0.20559119997778907,
+        "harmony": 0.37355409999145195,
+        "arrangement": 0.0014680000022053719
+      }
+    },
+    {
+      "id": "pedal-bass",
+      "estimated_bpm": 99.4,
+      "estimated_meter": 4,
+      "beat_f_measure": 0.967741935483871,
+      "downbeat_f_measure": 1.0,
+      "meter_accuracy": 1.0,
+      "legacy": {
+        "root": 0.9812925170068028,
+        "root_and_quality": 0.9812925170068028
+      },
+      "key_aware_no_bass": {
+        "root": 0.9812925170068028,
+        "root_and_quality": 0.9812925170068028
+      },
+      "key_aware_bass": {
+        "root": 0.9812925170068028,
+        "root_and_quality": 0.9812925170068028
+      },
+      "legacy_exact_loop": true,
+      "repeat_voted_loop": true,
+      "stage_runtime_seconds": {
+        "fixture_generation": 0.055355100019369274,
+        "legacy_analysis": 0.24340240005403757,
+        "rhythm": 0.2146438000490889,
+        "harmony": 0.42536669998662546,
+        "arrangement": 0.0015489999786950648
+      }
+    },
+    {
+      "id": "three-four",
+      "estimated_bpm": 92.3,
+      "estimated_meter": 3,
+      "beat_f_measure": 0.9714285714285714,
+      "downbeat_f_measure": 1.0,
+      "meter_accuracy": 1.0,
+      "legacy": {
+        "root": 0.9810526315789474,
+        "root_and_quality": 0.9810526315789474
+      },
+      "key_aware_no_bass": {
+        "root": 0.968421052631579,
+        "root_and_quality": 0.968421052631579
+      },
+      "key_aware_bass": {
+        "root": 0.968421052631579,
+        "root_and_quality": 0.968421052631579
+      },
+      "legacy_exact_loop": true,
+      "repeat_voted_loop": true,
+      "stage_runtime_seconds": {
+        "fixture_generation": 0.04263290000380948,
+        "legacy_analysis": 0.20541709999088198,
+        "rhythm": 0.1979263999965042,
+        "harmony": 0.3697010999894701,
+        "arrangement": 0.0012348000309430063
+      }
+    }
+  ],
+  "macro_average": {
+    "estimated_bpm": 103.15833333333333,
+    "estimated_meter": 3.9166666666666665,
+    "beat_f_measure": 0.9741562793660302,
+    "downbeat_f_measure": 0.9927536231884058,
+    "meter_accuracy": 1.0,
+    "legacy": {
+      "root": 0.9819331377384664,
+      "root_and_quality": 0.8327027663835248
+    },
+    "key_aware_no_bass": {
+      "root": 0.9704348111946368,
+      "root_and_quality": 0.9698415908556537
+    },
+    "key_aware_bass": {
+      "root": 0.9786969011222135,
+      "root_and_quality": 0.9781036807832305
+    },
+    "legacy_exact_loop": 0.8333333333333334,
+    "repeat_voted_loop": 1,
+    "stage_runtime_seconds": {
+      "fixture_generation": 0.05376206666793829,
+      "legacy_analysis": 0.45372745000349823,
+      "rhythm": 0.21659448333957698,
+      "harmony": 0.39668409998800297,
+      "arrangement": 0.0014950333425076678
+    }
+  }
+}

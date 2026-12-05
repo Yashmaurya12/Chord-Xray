@@ -1,0 +1,243 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
+import type { ChordEvent, TrackAnalysis } from "@/types/analysis";
+import { getChord, parseChordName, transposeChord } from "@/lib/chordDatabase";
+import { analyzePracticeLoop } from "@/lib/practiceLoop";
+import { estimateKey } from "./ChordProgression";
+
+type Arrangement = NonNullable<TrackAnalysis["arrangement"]>;
+
+export function PracticeLoop({
+  trackId, chords, bpm, meter, beats, duration, arrangement, boundaries = [], transpose,
+  capo, time, playing, detail, onLoop, onCapo, onSeek, onTranspose, onPreviewChord,
+}: {
+  trackId: string; chords: ChordEvent[]; bpm: number; meter: string; beats: number[]; duration: number;
+  arrangement?: Arrangement | null; boundaries?: number[]; transpose: number; capo: number;
+  time: number; playing: boolean; detail: ReactNode;
+  onLoop: (start: number, end: number) => void; onCapo: (fret: number) => void;
+  onPreviewChord: (symbol: string | null) => void; onSeek: (time: number, chord?: string) => void; onTranspose: (value: number) => void;
+}) {
+  const result = useMemo(() => analyzePracticeLoop(chords, bpm, meter, beats, duration), [chords, bpm, meter, beats, duration]);
+  const cached = arrangement?.progression.length ? arrangement : null;
+  const cacheStart = cached?.repeat_starts[0] ?? 0;
+  const sequence = cached?.progression.map((item) => transposeChord(item.chord, transpose) ?? item.chord)
+    ?? result.progression.map((item) => item.chord);
+  const [edits, setEdits] = useState<Record<string, string>>({});
+  const [showEdits, setShowEdits] = useState(false);
+  const [editing, setEditing] = useState<number | null>(null);
+  const [draft, setDraft] = useState("");
+  const [error, setError] = useState("");
+  const [original, setOriginal] = useState(false);
+  const [compare, setCompare] = useState(false);
+  const context = useRef<AudioContext | null>(null);
+  const lastStroke = useRef("");
+  const storageKey = "chord-xray:repeat-edits:" + trackId;
+  const barCount = sequence.length;
+  const first = cached ? boundaries[cacheStart] : result.sections[0]?.start;
+  const end = cached ? boundaries[cacheStart + barCount] : result.sections[0]?.end;
+  const validLoop = first !== undefined && end !== undefined && end > first && barCount > 0;
+  const cacheBar = boundaries.findLastIndex((edge) => edge <= time);
+  const occurrence = cached?.repeat_starts.find((start) => cacheBar >= start && cacheBar < start + barCount);
+  const legacyInside = validLoop && time >= first && time < end;
+  const slot = cached ? occurrence === undefined ? -1 : cacheBar - occurrence
+    : legacyInside ? Math.min(barCount - 1, Math.floor((time - first) * barCount / (end - first))) : -1;
+  const actualBar = cached ? cacheBar : slot;
+  const pattern = (cached?.strumming.pattern || result.strumming.pattern.split("\n")[0] || "D - D U - U D U")
+    .split(/\s+/).filter(Boolean);
+  const beatsPerBar = Number(meter.split("/")[0]) || 4;
+  const beatsPerChange = cached?.beats_per_change ?? beatsPerBar;
+  const slotsPerChange = Math.min(pattern.length, beatsPerChange * 2);
+  const phaseOffset = slot >= 0 ? (slot * slotsPerChange) % pattern.length : 0;
+  const signature = (cached?.progression.map(({ chord }) => chord) ??
+    sequence.map((chord) => transposeChord(chord, -transpose) ?? chord)).join("|");
+
+  function symbolAt(index: number) {
+    const edit = edits[signature + ":" + index];
+    return edit ? transposeChord(edit, transpose) ?? edit : sequence[index];
+  }
+
+  const barStart = cached ? boundaries[actualBar] : validLoop && slot >= 0 ? first + (end - first) * slot / barCount : 0;
+  const barEnd = cached ? boundaries[actualBar + 1] : validLoop && slot >= 0 ? first + (end - first) * (slot + 1) / barCount : 0;
+  const phase = playing && slot >= 0 && barEnd > barStart ? (phaseOffset + Math.min(slotsPerChange - 1,
+    Math.floor((time - barStart) * slotsPerChange / (barEnd - barStart)))) % pattern.length : -1;
+  const stroke = pattern[phase];
+  const activeSymbol = slot >= 0 ? symbolAt(slot) : "";
+  const editedCount = new Set(sequence.map((_, index) => symbolAt(index))).size;
+  const displayCapo = transpose ? result.capo : cached?.capo ?? result.capo;
+
+  useEffect(() => {
+    try { setEdits(JSON.parse(localStorage.getItem(storageKey) ?? "{}")); }
+    catch { setEdits({}); }
+    return () => {
+      const audio = context.current;
+      context.current = null;
+      if (audio && audio.state !== "closed") void audio.close();
+    };
+  }, [storageKey]);
+
+  useEffect(() => {
+    if (!playing || phase < 0) { lastStroke.current = ""; return; }
+    if (!compare || original || !activeSymbol) return;
+    const audio = context.current;
+    const key = actualBar + ":" + phase;
+    if (!audio || audio.state !== "running" || lastStroke.current === key) return;
+    lastStroke.current = key;
+    if (stroke !== "D" && stroke !== "U") return;
+    const shape = getChord(activeSymbol)[0];
+    if (!shape) return;
+    const pitches = shape.frets.flatMap((fret, index) => fret >= 0 ? [fret + [40, 45, 50, 55, 59, 64][index]] : []);
+    if (stroke === "U") pitches.reverse();
+    pitches.forEach((pitch, index) => {
+      const when = audio.currentTime + index * .008;
+      const oscillator = audio.createOscillator();
+      const gain = audio.createGain();
+      oscillator.type = "triangle";
+      oscillator.frequency.value = 440 * 2 ** ((pitch - 69) / 12);
+      gain.gain.setValueAtTime(.035, when);
+      gain.gain.exponentialRampToValueAtTime(.001, when + .17);
+      oscillator.connect(gain).connect(audio.destination);
+      oscillator.start(when);
+      oscillator.stop(when + .18);
+    });
+  }, [actualBar, phase, stroke, activeSymbol, compare, playing, original]);
+
+  useEffect(() => {
+    if (playing) onPreviewChord(original ? null : activeSymbol || null);
+  }, [playing, activeSymbol, original, onPreviewChord]);
+
+  async function toggleComparison() {
+    if (compare) { setCompare(false); return; }
+    try {
+      const audio = context.current ?? new AudioContext();
+      context.current = audio;
+      await audio.resume();
+      setCompare(true);
+      lastStroke.current = "";
+    } catch { setError("Could not start the comparison audio."); }
+  }
+
+  function seekBar(index: number) {
+    if (!validLoop) return;
+    const start = cached ? boundaries[(occurrence ?? cacheStart) + index] : first + (end - first) * index / barCount;
+    onSeek(start, symbolAt(index));
+  }
+
+  return <section className="studio-panel space-y-4" aria-labelledby="practice-loop-title">
+    <header className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 id="practice-loop-title" className="text-2xl font-semibold">Chord progression</h2>
+        {cached && <span className="studio-repeat">Loop ×{cached.repeat_starts.length}</span>}
+      </div>
+      <button className="playalong-button" type="button" aria-pressed={original}
+        onClick={() => { onPreviewChord(null); setOriginal(!original); }}>{original ? "Original" : "Simplified"}</button>
+    </header>
+    <div className="chord-sheet-meta text-sm">
+      <span>Key <strong>{!transpose && cached ? cached.key : estimateKey(chords)}</strong></span>
+      <span>{bpm.toFixed(1)} BPM</span>
+      <span title={cached?.notes}>Fit <strong>{Math.round((cached?.confidence ?? result.confidence) * 100)}%</strong></span>
+      {!original && <>
+        <label>Capo <select value={capo} onChange={(event) => onCapo(Number(event.target.value))}>
+          {Array.from({ length: 8 }, (_, i) => <option key={i} value={i}>{i || "Off"}{i === displayCapo ? " (suggested)" : ""}</option>)}
+        </select></label>
+        <div className="flex gap-2" role="group" aria-label="Transpose">
+          <button type="button" disabled={transpose <= -11} onClick={() => onTranspose(transpose - 1)} aria-label="Transpose down">−1</button>
+          <button type="button" onClick={() => onTranspose(0)} aria-label="Reset transpose">{transpose || 0}</button>
+          <button type="button" disabled={transpose >= 11} onClick={() => onTranspose(transpose + 1)} aria-label="Transpose up">+1</button>
+        </div>
+      </>}
+    </div>
+    {original ? detail : <>
+      {cached?.sections.length ? <>
+        <div className="grid gap-3">{cached.sections.map((section, index) => {
+          const sectionRange = cached.section_ranges?.[index];
+          const start = sectionRange?.[0] ?? cached.section_occurrences?.[index]?.[0] ?? cacheStart;
+          const length = sectionRange ? sectionRange[1] - sectionRange[0] : section.loop_length_bars ?? section.progression.length;
+          const startSec = boundaries[start], endSec = boundaries[start + length];
+          const confidence = section.repeat_fit ?? section.confidence ?? 0;
+          return <article key={section.name} className="space-y-3 rounded-xl border border-[#51483e] bg-[#171513] p-4">
+            <header className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2"><h3 className="text-lg font-semibold">{section.name}</h3>
+                <span className="studio-repeat">{section.low_confidence ? "Suggested · low confidence" : `Repeat fit ${Math.round(confidence * 100)}%`}</span>
+              </div>
+              {startSec !== undefined && endSec !== undefined && endSec > startSec &&
+                <button type="button" className="playalong-button" onClick={() => onLoop(startSec, endSec)}>Loop Section</button>}
+            </header>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{section.progression.map((originalChord, bar) => {
+              const chord = transposeChord(originalChord, transpose - capo) ?? originalChord;
+              return <div key={`${bar}-${chord}`} className="chord-cell text-center"><strong>{chord}</strong><span>| {bar + 1} |</span></div>;
+            })}</div>
+            <div className="flex flex-wrap gap-2" role="group" aria-label={`${section.name} strumming pattern`}>
+              {pattern.map((value, slotIndex) => <span key={slotIndex} className="playalong-stroke min-w-8" data-active={phase === slotIndex}>
+                <strong>{value === "D" ? "↓" : value === "U" ? "↑" : value === "x" ? "×" : "·"}</strong>
+                <span>{slotIndex % 2 ? "&" : slotIndex / 2 + 1}</span>
+              </span>)}
+            </div>
+          </article>;
+        })}</div>
+        <div className="flex flex-wrap gap-2">
+          <button className="playalong-button" type="button" aria-pressed={showEdits} onClick={() => {
+            setShowEdits(!showEdits); setEditing(null);
+          }}>Edit chords</button>
+          <button className="playalong-button" type="button" aria-pressed={compare} onClick={() => void toggleComparison()}>
+            {compare ? "B · Original + chord guide" : "A · Original audio"}
+          </button>
+        </div>
+      </> : validLoop ? <>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {sequence.map((_, index) => {
+            const chord = symbolAt(index);
+            return <div key={index} className="space-y-1">
+              <button type="button" className="chord-cell" aria-current={slot === index ? "true" : undefined}
+                onClick={() => seekBar(index)}><strong>{transposeChord(chord, -capo) ?? chord}</strong>
+                <span>{beatsPerChange < beatsPerBar ? "Change " : "Bar "}{index + 1}{capo ? " · Sounds " + chord : ""}</span></button>
+              {showEdits && <button type="button" className="text-sm underline" onClick={() => {
+                setEditing(index); setDraft(chord); setError("");
+              }}>Edit {beatsPerChange < beatsPerBar ? "change" : "bar"} {index + 1}</button>}
+            </div>;
+          })}
+        </div>
+        {editing !== null && <form className="flex flex-wrap items-center gap-2" onSubmit={(event) => {
+          event.preventDefault();
+          const chord = parseChordName(draft)?.name;
+          if (!chord) { setError("Enter a supported chord name."); return; }
+          const count = new Set(sequence.map((_, index) => index === editing ? chord : symbolAt(index))).size;
+          if (count > 5 && count > editedCount) { setError("A practice loop can use up to five chord names."); return; }
+          const originalChord = transposeChord(chord, -transpose) ?? chord;
+          const next = { ...edits, [signature + ":" + editing]: originalChord };
+          setEdits(next);
+          try { localStorage.setItem(storageKey, JSON.stringify(next)); }
+          catch { setError("Could not save this edit in your browser."); }
+          setEditing(null);
+        }}>
+          <label>Sounding chord <input value={draft} onChange={(event) => setDraft(event.target.value)}
+            className="w-24 rounded border border-[#655b51] bg-[#141312] p-2" /></label>
+          <button className="playalong-button" type="submit">Apply to all repeats</button>
+          <button className="playalong-button" type="button" onClick={() => setEditing(null)}>Cancel</button>
+        </form>}
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Strumming count">
+          {pattern.map((value, index) => <span key={index} className="playalong-stroke min-w-8" data-active={phase === index}>
+            <strong>{value === "D" ? "↓" : value === "U" ? "↑" : value === "x" ? "×" : "·"}</strong>
+            <span>{index % 2 ? "&" : index / 2 + 1}</span>
+          </span>)}
+        </div>
+        <p className="text-sm text-[#c7bfb5]">{cached?.strumming.note ?? result.strumming.note}</p>
+        <div className="flex flex-wrap gap-2">
+          <button className="playalong-button" type="button" onClick={() => onLoop(first, end)}>Loop this progression</button>
+          <button className="playalong-button" type="button" aria-pressed={showEdits} onClick={() => {
+            setShowEdits(!showEdits); setEditing(null);
+          }}>Edit chords</button>
+          <button className="playalong-button" type="button" aria-pressed={compare} onClick={() => void toggleComparison()}>
+            {compare ? "B · Original + chord guide" : "A · Original audio"}
+          </button>
+        </div>
+      </> : <p className="text-sm text-[#c7bfb5]">No short loop could be verified for this recording. Open the original chords to review it.</p>}
+      <details className="rounded border border-[#45403a] p-2">
+        <summary className="cursor-pointer">Show full detail</summary>
+        <div className="mt-2">{detail}</div>
+      </details>
+    </>}
+    {error && <p role="alert">{error}</p>}
+  </section>;
+}

@@ -1,0 +1,816 @@
+"use client";
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useParams, useRouter } from "next/navigation";
+import { ArrowLeft, Repeat2, RefreshCw } from "lucide-react";
+import { AudioEngine } from "@/engine/AudioEngine";
+import { FretboardRenderer } from "@/engine/FretboardRenderer";
+import { getChord, transposeChord } from "@/lib/chordDatabase";
+import { transposeNotes } from "@/lib/fretboardSolver";
+import { buildBundledDemo } from "@/lib/demoTrack";
+import { StemMixer } from "@/components/StemMixer";
+import { TransportBar } from "@/components/TransportBar";
+import { ChartCheck } from "@/components/ChartCheck";
+import { ChordLibrary } from "@/components/ChordLibrary";
+import { ChordProgression, simplifyChord, StudioSwitch } from "@/components/ChordProgression";
+import { TabEditor } from "@/components/TabEditor";
+import { PracticeLoop } from "@/components/PracticeLoop";
+import { PlayAlong } from "@/components/PlayAlong";
+import { NeckVisualizer } from "@/components/NeckVisualizer";
+import {
+  ChordEvent,
+  NoteEvent,
+  IngestResponse,
+  JobStatusResponse,
+  InstrumentMode,
+  LoopRegion,
+  MixerMap,
+  StemKey,
+  TrackAnalysis,
+} from "@/types/analysis";
+
+const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+
+const INITIAL_MIXER: MixerMap = {
+  vocals: { gain: 1.0, muted: false, solo: false },
+  guitar: { gain: 1.0, muted: false, solo: false },
+  bass: { gain: 1.0, muted: false, solo: false },
+  drums: { gain: 1.0, muted: false, solo: false },
+};
+
+type Correction = Pick<ChordEvent, "symbol" | "start_sec" | "end_sec">;
+
+function chordKey(chord: ChordEvent): string {
+  return [chord.start_sec, chord.end_sec, chord.symbol].join(":");
+}
+
+export default function StudioPage() {
+  const params = useParams<{ id: string }>();
+  const id = params?.id || "demo";
+  return <StudioSession key={id} trackId={id} />;
+}
+
+function StudioSession({ trackId }: { trackId: string }) {
+  const router = useRouter();
+
+  const [analysis, setAnalysis] = useState<TrackAnalysis | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [isReady, setIsReady] = useState(false);
+
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [currentTimeSec, setCurrentTimeSec] = useState(0);
+  const [playbackRate, setPlaybackRate] = useState(1.0);
+  const [transposeSemitones, setTransposeSemitones] = useState(0);
+  const [instrument, setInstrument] = useState<InstrumentMode>("guitar");
+  const [mixer, setMixer] = useState<MixerMap>(INITIAL_MIXER);
+  const [levels, setLevels] = useState<Record<StemKey, number>>({
+    vocals: 0,
+    guitar: 0,
+    bass: 0,
+    drums: 0,
+  });
+  const [loop, setLoop] = useState<LoopRegion>({
+    enabled: false,
+    startSec: null,
+    endSec: null,
+  });
+
+  const [simplify, setSimplify] = useState(false);
+  const hasSavedCapo = useRef(false);
+  const [capo, setCapo] = useState(0);
+  const [voicings, setVoicings] = useState<Record<string, string>>({});
+  const [corrections, setCorrections] = useState<Record<string, Correction>>({});
+  const [tabEdits, setTabEdits] = useState<Record<string, NoteEvent | null>>({});
+  const [vocabulary, setVocabulary] = useState("standard");
+  const [practiceChord, setPracticeChord] = useState<string | null>(null);
+  const [editedIndex, setEditedIndex] = useState<number | null>(null);
+  const [rhythm, setRhythm] = useState(false);
+  const [snap, setSnap] = useState(true);
+  const [countIn, setCountIn] = useState(false);
+  const [counting, setCounting] = useState(false);
+  const [practiceMessage, setPracticeMessage] = useState("");
+  const [reanalyzing, setReanalyzing] = useState(false);
+  const [analysisJob, setAnalysisJob] = useState<string | null>(null);
+  const [savedLoops, setSavedLoops] = useState<LoopRegion[]>([]);
+  const [restored, setRestored] = useState(false);
+  const countRef = useRef<AbortController | null>(null);
+  const sessionKey = "chord-xray:practice:" + trackId;
+
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const engineRef = useRef<AudioEngine | null>(null);
+  const rendererRef = useRef<FretboardRenderer | null>(null);
+
+  const correctedChords = useMemo(() => analysis?.chords.map((chord) => {
+    const correction = corrections[chordKey(chord)];
+    return correction ? { ...chord, ...correction, confidence: 1 } : chord;
+  }) ?? [], [analysis, corrections]);
+
+  const soundingChords = useMemo(() => correctedChords.map((chord) => ({
+    ...chord,
+    symbol: transposeChord(chord.symbol, transposeSemitones) ?? chord.symbol,
+    alternatives: chord.alternatives?.map((symbol) => transposeChord(symbol, transposeSemitones) ?? symbol),
+  })), [correctedChords, transposeSemitones]);
+
+  const transposedChords = useMemo(() => soundingChords.map((chord) => {
+    const symbol = transposeChord(chord.symbol, -capo) ?? chord.symbol;
+    const shapes = getChord(symbol);
+    const shape = shapes.find((item) => item.shapeCode === voicings[symbol]) ?? shapes[0];
+    return {
+      ...chord, symbol,
+      alternatives: chord.alternatives?.map((name) => transposeChord(name, -capo) ?? name),
+      fingering_frets: shape?.frets ?? [-1, -1, -1, -1, -1, -1],
+    };
+  }), [soundingChords, capo, voicings]);
+
+  const suggestedCapo = useMemo(() => {
+    const scores = Array.from({ length: 8 }, (_, fret) => soundingChords.reduce((score, chord) => {
+      const symbol = transposeChord(chord.symbol, -fret);
+      return score + (symbol && getChord(symbol, "open").length ? chord.end_sec - chord.start_sec : 0);
+    }, 0));
+    return scores.indexOf(Math.max(...scores));
+  }, [soundingChords]);
+
+  const editedGuitar = useMemo(() => {
+    if (!analysis) return [];
+    const base = rhythm ? analysis.notes.guitar_rhythm ?? analysis.notes.guitar : analysis.notes.guitar;
+    const prefix = (analysis.meta.vocabulary ?? "legacy") + ":" + (rhythm ? "rhythm" : "lead") + ":";
+    const noteKey = (note: NoteEvent) => prefix + note.id + ":" + note.start_sec + ":" + note.midi;
+    const existing = base.flatMap((note) => {
+      const key = noteKey(note);
+      return key in tabEdits ? tabEdits[key] ? [tabEdits[key]!] : [] : [note];
+    });
+    const added = Object.entries(tabEdits).flatMap(([key, note]) =>
+      key.startsWith(prefix + "user-") && note ? [note] : []);
+    return [...existing, ...added].sort((a, b) => a.start_sec - b.start_sec);
+  }, [analysis, rhythm, tabEdits]);
+
+  const transposedNotes = useMemo(() => {
+    if (!analysis) return { guitar: [], bass: [] };
+    const guitar = editedGuitar;
+    return {
+      guitar: transposeNotes(guitar, "guitar", transposeSemitones, capo, rhythm),
+      bass: transposeNotes(analysis.notes.bass, "bass", transposeSemitones),
+    };
+  }, [analysis, transposeSemitones, capo, rhythm, editedGuitar]);
+
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(sessionKey) ?? "{}");
+      setPlaybackRate(saved.playbackRate ?? 1);
+      setTransposeSemitones(saved.transposeSemitones ?? 0);
+      setMixer(saved.mixer ?? INITIAL_MIXER);
+      if (saved.loop) setLoop(saved.loop);
+      hasSavedCapo.current = Number.isInteger(saved.capo);
+      setCapo(saved.capo ?? 0);
+      setVoicings(saved.voicings ?? {});
+      setCorrections(saved.corrections ?? {});
+      setTabEdits(saved.tabEdits ?? {});
+      setVocabulary(saved.vocabulary ?? "standard");
+      setRhythm(saved.rhythm ?? false);
+      setSnap(saved.snap ?? true);
+      setCountIn(saved.countIn ?? false);
+      setSavedLoops(saved.savedLoops ?? []);
+      const previewJob = new URLSearchParams(window.location.search).get("job");
+      setAnalysisJob(previewJob || localStorage.getItem(sessionKey + ":analysis-job"));
+    } catch {
+      setPracticeMessage("Saved settings could not be loaded.");
+    }
+    setRestored(true);
+    return () => countRef.current?.abort();
+  }, [sessionKey]);
+
+  useEffect(() => {
+    if (!restored || !isReady) return;
+    const engine = engineRef.current;
+    if (!engine?.setTranspose(transposeSemitones)) {
+      setTransposeSemitones(0);
+      setPracticeMessage("Audio transposition is unavailable in this browser.");
+      return;
+    }
+    engine.setPlaybackRate(playbackRate);
+    engine.updateMixer(mixer);
+    engine.setLoop(loop);
+    try {
+      localStorage.setItem(sessionKey, JSON.stringify({
+        playbackRate, transposeSemitones, mixer, loop, capo, voicings, corrections, tabEdits, vocabulary, rhythm, snap, countIn, savedLoops,
+      }));
+    } catch {
+      setPracticeMessage("Settings could not be saved in this browser.");
+    }
+  }, [sessionKey, restored, isReady, playbackRate, transposeSemitones, mixer, loop,
+    capo, voicings, corrections, tabEdits, vocabulary, rhythm, snap, countIn, savedLoops]);
+
+  // Latest state refs for 60fps requestAnimationFrame loop without re-subscribing
+  const stateRef = useRef({
+    analysis,
+    transposedChords,
+    transposedNotes,
+    instrument,
+    loop,
+  });
+  stateRef.current = { analysis, transposedChords, transposedNotes, instrument, loop };
+
+  // 1. Fetch TrackAnalysis (or build offline demo)
+  useEffect(() => {
+    let cancelled = false;
+    let demoStems: string[] = [];
+    setLoadError(null);
+    setIsReady(false);
+
+    async function load() {
+      try {
+        let data: TrackAnalysis;
+        if (trackId === "demo") {
+          data = buildBundledDemo();
+          demoStems = Object.values(data.stems);
+        } else {
+          const previewJob = new URLSearchParams(window.location.search).get("job");
+          const analysisUrl = previewJob
+            ? `${API_URL}/api/jobs/${previewJob}/preview`
+            : `${API_URL}/api/tracks/${trackId}/analysis`;
+          let res = await fetch(analysisUrl);
+          if (!res.ok && previewJob) res = await fetch(`${API_URL}/api/tracks/${trackId}/analysis`);
+          if (!res.ok) {
+            throw new Error(`Track analysis not found (${res.status})`);
+          }
+          data = await res.json();
+        }
+        if (cancelled) return;
+        setAnalysis(data);
+        if (!hasSavedCapo.current && data.arrangement?.progression.length) setCapo(data.arrangement.capo);
+
+        const engine = new AudioEngine();
+        engineRef.current = engine;
+        await engine.loadStems(data.stems, data.meta.duration_sec, API_URL);
+        if (cancelled) {
+          engine.dispose();
+          return;
+        }
+        setIsReady(true);
+      } catch (err) {
+        if (!cancelled) {
+          setLoadError(err instanceof Error ? err.message : "Failed to load studio");
+        }
+      }
+    }
+
+    load();
+    return () => {
+      cancelled = true;
+      engineRef.current?.dispose();
+      engineRef.current = null;
+      demoStems.forEach((url) => URL.revokeObjectURL(url));
+    };
+  }, [trackId]);
+
+  useEffect(() => {
+    let canceled = false;
+    let timer: number | undefined;
+    const key = sessionKey + ":analysis-job";
+    if (!analysisJob) return;
+    setReanalyzing(true);
+    async function poll() {
+      try {
+        const response = await fetch(`${API_URL}/api/jobs/${analysisJob}`);
+        if (canceled) return;
+        if (response.status === 404) {
+          localStorage.removeItem(key);
+          setAnalysisJob(null);
+          setReanalyzing(false);
+          setPracticeMessage("Analysis job expired. You can submit it again.");
+          return;
+        }
+        if (!response.ok) throw new Error("Waiting for the analysis server…");
+        const job: JobStatusResponse = await response.json();
+        if (canceled) return;
+        if (job.status === "completed") {
+          localStorage.removeItem(key);
+          window.history.replaceState(null, "", window.location.pathname);
+          window.location.reload();
+          return;
+        }
+        if (job.status === "failed") {
+          localStorage.removeItem(key);
+          setAnalysisJob(null);
+          setReanalyzing(false);
+          setPracticeMessage(job.error || "Analysis failed.");
+          return;
+        }
+        setPracticeMessage(`${job.stage.replaceAll("_", " ")} · ${job.progress}%`);
+      } catch (error) {
+        if (!canceled && error instanceof Error) setPracticeMessage(error.message);
+      }
+      if (!canceled) timer = window.setTimeout(poll, 1500);
+    }
+    void poll();
+    return () => { canceled = true; window.clearTimeout(timer); };
+  }, [sessionKey, analysisJob]);
+
+  async function reanalyze() {
+    setReanalyzing(true);
+    try {
+      const response = await fetch(`${API_URL}/api/tracks/${trackId}/reanalyze?vocabulary=${vocabulary}`, { method: "POST" });
+      if (!response.ok) throw new Error((await response.json()).detail || "Could not queue analysis.");
+      const job: IngestResponse = await response.json();
+      setAnalysisJob(job.job_id);
+      try { localStorage.setItem(sessionKey + ":analysis-job", job.job_id); } catch { /* Browser storage can be disabled. */ }
+    } catch (error) {
+      setReanalyzing(false);
+      setPracticeMessage(error instanceof Error ? error.message : "Could not queue analysis.");
+    }
+  }
+
+  // 2. Initialize 60fps Canvas Renderer & ResizeObserver
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || !analysis) return;
+
+    const renderer = new FretboardRenderer(canvas);
+    rendererRef.current = renderer;
+
+    const ro = new ResizeObserver(() => {
+      renderer.resize();
+    });
+    ro.observe(canvas);
+
+    let rafId = 0;
+    let frameCounter = 0;
+
+    const loopFrame = () => {
+      const engine = engineRef.current;
+      const {
+        analysis: curAnalysis,
+        transposedChords: curChords,
+        transposedNotes: curNotes,
+        instrument: curInst,
+        loop: curLoop,
+      } = stateRef.current;
+
+      let timeSec = 0;
+      if (engine) {
+        const sync = engine.syncFrame();
+        timeSec = sync.timeSec;
+        if (sync.ended) {
+          setIsPlaying(false);
+        }
+      }
+
+      if (curAnalysis) {
+        const notes = curInst === "guitar" ? curNotes.guitar : curNotes.bass;
+        renderer.render({
+          currentTimeSec: timeSec,
+          instrument: curInst,
+          notes,
+          beats: curAnalysis.beats,
+          chords: curChords,
+          loop: curLoop,
+        });
+      }
+
+      // Throttle React UI state updates to ~20Hz to keep canvas locked at 60fps
+      frameCounter++;
+      if (frameCounter % 3 === 0) {
+        setCurrentTimeSec(timeSec);
+        if (engine) {
+          setLevels(engine.getMeterLevels());
+        }
+      }
+
+      rafId = requestAnimationFrame(loopFrame);
+    };
+
+    rafId = requestAnimationFrame(loopFrame);
+    return () => {
+      cancelAnimationFrame(rafId);
+      ro.disconnect();
+    };
+  }, [analysis]);
+
+  const handleTogglePlay = useCallback(async () => {
+    const engine = engineRef.current;
+    if (!engine || !isReady) return;
+    if (countRef.current) {
+      countRef.current.abort();
+      return;
+    }
+    if (isPlaying) {
+      engine.pause();
+      setIsPlaying(false);
+    } else {
+      const controller = new AbortController();
+      countRef.current = controller;
+      try {
+        if (countIn) {
+          setCounting(true);
+          if (!(await engine.countIn(analysis?.meta.bpm || 120, playbackRate, controller.signal))) return;
+        }
+        if (controller.signal.aborted) return;
+        if (loop.enabled && loop.startSec !== null && loop.endSec !== null) {
+          const time = engine.getClock().getTrackTime();
+          if (time < loop.startSec || time >= loop.endSec) engine.seek(loop.startSec);
+        }
+        await engine.play();
+        if (!controller.signal.aborted) setIsPlaying(true);
+      } catch {
+        setPracticeMessage("Playback could not start. Try pressing Play again.");
+      } finally {
+        countRef.current = null;
+        if (!controller.signal.aborted || engineRef.current) setCounting(false);
+      }
+    }
+  }, [isPlaying, isReady, countIn, analysis, playbackRate, loop]);
+
+  const handleSeek = useCallback((sec: number) => {
+    engineRef.current?.seek(sec);
+    setCurrentTimeSec(sec);
+  }, []);
+
+  const handleRateChange = useCallback((rate: number) => {
+    setPlaybackRate(rate);
+    engineRef.current?.setPlaybackRate(rate);
+  }, []);
+
+  const handleMixerChange = useCallback((next: MixerMap) => {
+    setMixer(next);
+    engineRef.current?.updateMixer(next);
+  }, []);
+
+  const updateLoop = useCallback((next: LoopRegion) => {
+    setLoop(next);
+    engineRef.current?.setLoop(next);
+  }, []);
+
+  const snapTime = useCallback((time: number) => {
+    if (!snap || !analysis?.beats.length) return Number(time.toFixed(2));
+    return analysis.beats.reduce((nearest, beat) =>
+      Math.abs(beat - time) < Math.abs(nearest - time) ? beat : nearest, 0);
+  }, [snap, analysis]);
+
+  const handleSetLoopA = useCallback(() => {
+    const start = snapTime(currentTimeSec);
+    const end = loop.endSec !== null && loop.endSec > start ? loop.endSec : null;
+    updateLoop({ enabled: Boolean(end !== null && loop.enabled), startSec: start, endSec: end });
+  }, [currentTimeSec, loop.endSec, loop.enabled, updateLoop, snapTime]);
+
+  const handleSetLoopB = useCallback(() => {
+    const end = snapTime(currentTimeSec);
+    if (end <= 0) return;
+    const start = loop.startSec !== null && loop.startSec < end ? loop.startSec : 0;
+    updateLoop({ enabled: true, startSec: start, endSec: end });
+  }, [currentTimeSec, loop.startSec, updateLoop, snapTime]);
+
+  // Keyboard shortcuts: Space (Play/Pause), A/B (Loop points), L (Toggle Loop)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLElement && e.target.closest("input, textarea, select, button, summary, [contenteditable]")) return;
+      if (e.code === "Space") {
+        e.preventDefault();
+        handleTogglePlay();
+      } else if (e.key.toLowerCase() === "a") {
+        handleSetLoopA();
+      } else if (e.key.toLowerCase() === "b") {
+        handleSetLoopB();
+      } else if (e.key.toLowerCase() === "l") {
+        if (loop.startSec !== null && loop.endSec !== null) {
+          updateLoop({ ...loop, enabled: !loop.enabled });
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [handleTogglePlay, handleSetLoopA, handleSetLoopB, loop, updateLoop]);
+
+  const activeChord = useMemo(() => {
+    return (
+      transposedChords.find(
+        (c) => currentTimeSec >= c.start_sec && currentTimeSec < c.end_sec
+      ) || null
+    );
+  }, [transposedChords, currentTimeSec]);
+
+  const currentDiagram = useMemo(() => {
+    if (!activeChord && !practiceChord) return null;
+    if (!simplify && !practiceChord) return activeChord;
+    const base = practiceChord ? transposeChord(practiceChord, -capo) ?? practiceChord : activeChord!.symbol;
+    const symbol = simplify && !practiceChord ? simplifyChord(base) : base;
+    const shapes = getChord(symbol);
+    const shape = shapes.find((item) => item.shapeCode === voicings[symbol]) ?? shapes[0];
+    return shape ? {
+      start_sec: activeChord?.start_sec ?? 0, end_sec: activeChord?.end_sec ?? 0,
+      confidence: activeChord?.confidence ?? 0, symbol, fingering_frets: shape.frets,
+    } : activeChord;
+  }, [activeChord, simplify, voicings, practiceChord, capo]);
+  const activeIndex = activeChord ? transposedChords.indexOf(activeChord) : -1;
+  const nextChord = transposedChords.find((chord) => chord.start_sec > currentTimeSec);
+  const editedChord = editedIndex === null ? undefined : correctedChords[editedIndex];
+
+  const activeNotes = useMemo(() => {
+    const list = instrument === "guitar" ? transposedNotes.guitar : transposedNotes.bass;
+    return list.filter(
+      (n) => currentTimeSec >= n.start_sec && currentTimeSec <= n.end_sec
+    );
+  }, [transposedNotes, instrument, currentTimeSec]);
+
+  const changeTranspose = (value: number) => {
+    if (!isReady || !engineRef.current?.setTranspose(value)) {
+      setPracticeMessage("Audio transposition is unavailable until the stems and pitch processor load.");
+      return;
+    }
+    setPracticeMessage("");
+    setTransposeSemitones(value);
+  };
+
+  if (loadError) {
+    return (
+      <main className="min-h-screen bg-[#141312] text-[#EAE5DC] flex flex-col items-center justify-center p-6 gap-4">
+        <div className="bg-[#1C1A18] border border-[#C26D53] rounded-sm p-6 max-w-md w-full flex flex-col gap-3">
+          <h1 className="text-base font-semibold text-[#C26D53]">Studio Load Error</h1>
+          <p className="text-xs text-[#968E84]">{loadError}</p>
+          <button
+            type="button"
+            onClick={() => router.push("/")}
+            className="px-4 py-2 bg-[#141312] border border-[#2E2B27] text-xs font-semibold rounded-sm hover:border-[#D4845A] cursor-pointer"
+          >
+            RETURN TO TAPE DECK
+          </button>
+        </div>
+      </main>
+    );
+  }
+
+  return (
+    <main className="studio-page min-h-screen bg-[#141312] text-[#EAE5DC] flex flex-col">
+      {/* Studio Top Bar */}
+      <header className="border-b border-[#2E2B27] bg-[#1C1A18] px-4 py-3 flex flex-wrap items-center justify-between gap-2 sm:gap-4">
+        <div className="flex items-center gap-3 min-w-0">
+          <button
+            type="button"
+            onClick={() => router.push("/")}
+            className="p-1.5 bg-[#141312] border border-[#2E2B27] rounded-sm text-[#968E84] hover:text-[#EAE5DC] cursor-pointer"
+            title="Back to Track Loader" aria-label="Back to track loader"
+          >
+            <ArrowLeft className="w-4 h-4" />
+          </button>
+          <div className="min-w-0">
+            <h1 className="text-sm font-semibold text-[#EAE5DC] truncate">
+              {analysis ? analysis.meta.title : "Loading session..."}
+            </h1>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-3 font-mono-tabular text-[11px] text-[#968E84] shrink-0">
+          {analysis && (
+            <>
+              <span>{analysis.meta.time_signature}</span>
+              <span className="text-[#2E2B27]">|</span>
+              <span>{analysis.meta.sample_rate} Hz</span>
+              <span className="text-[#2E2B27]">|</span>
+              <span className={isReady ? "text-[#7A9A7E]" : "text-[#D4845A]"}>
+                {isReady ? "SYNC LOCKED" : "BUFFERING STEMS..."}
+              </span>
+            </>
+          )}
+        </div>
+      </header>
+
+      {/* Main Studio Workspace */}
+      <div className="max-w-7xl w-full mx-auto min-w-0 px-3 py-4 sm:px-5 flex flex-col gap-4 flex-1">
+        {/* 60fps Scrolling Fretboard Canvas */}
+        <section className="bg-[#1C1A18] border border-[#2E2B27] rounded-sm p-2 flex flex-col gap-2">
+          <div className="flex items-center justify-between px-2 pt-1">
+            <span className="text-[11px] font-semibold tracking-[0.12em] text-[#968E84] uppercase">
+              Scrolling Fretboard ({instrument})
+            </span>
+            <details className="studio-help">
+              <summary aria-label="Keyboard shortcuts" title="Keyboard shortcuts">?</summary>
+              <div className="studio-popover">
+                <p><kbd>Space</kbd> Play / pause</p>
+                <p><kbd>A</kbd> Loop start · <kbd>B</kbd> Loop end</p>
+                <p><kbd>L</kbd> Toggle loop</p>
+              </div>
+            </details>
+          </div>
+          <div className="w-full h-[144px] sm:h-[160px] border border-[#2E2B27] rounded-sm overflow-hidden">
+            <canvas ref={canvasRef} className="w-full h-full block" />
+          </div>
+        </section>
+
+        <section className="studio-panel studio-toolbar" aria-label="Playback and practice">
+        <TransportBar
+          isPlaying={isPlaying}
+          currentTimeSec={currentTimeSec}
+          durationSec={analysis?.meta.duration_sec || 0}
+          bpm={analysis?.meta.bpm || 120}
+          playbackRate={playbackRate}
+          instrument={instrument}
+          loop={loop}
+          onTogglePlay={handleTogglePlay}
+          onSeek={handleSeek}
+          onRateChange={handleRateChange}
+          onInstrumentChange={setInstrument}
+          onSetLoopA={handleSetLoopA}
+          onSetLoopB={handleSetLoopB}
+          onToggleLoop={() => updateLoop({ ...loop, enabled: !loop.enabled })}
+          onClearLoop={() => updateLoop({ enabled: false, startSec: null, endSec: null })}
+        />
+
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <p className="mr-auto" aria-label="Practice chords">
+            Sounds <strong>{soundingChords[activeIndex]?.symbol ?? "No chord"}</strong>
+            {capo > 0 && activeIndex >= 0 && <> · Play <strong>{activeChord?.symbol}</strong> · Capo {capo}</>}
+            {nextChord && <> · Next <strong>{nextChord.symbol}</strong></>}
+          </p>
+          <button type="button" className="inline-flex min-h-10 items-center gap-2 rounded border border-[#655b51] px-2 disabled:opacity-40"
+            title="Loop the current chord" disabled={!activeChord} onClick={() => {
+              if (!activeChord) return;
+              handleSeek(activeChord.start_sec);
+              updateLoop({ startSec: activeChord.start_sec, endSec: activeChord.end_sec, enabled: true });
+            }}><Repeat2 size={16} aria-hidden="true" /> Loop chord</button>
+          <StudioSwitch checked={snap} onChange={setSnap} title="Snap loop points to beats">Snap to beats</StudioSwitch>
+          <StudioSwitch checked={countIn} onChange={setCountIn} title="Play a count-in before playback">Count in</StudioSwitch>
+          {counting && <span role="status">Counting in. Press Play to cancel.</span>}
+          {instrument === "guitar" && analysis?.notes.guitar_rhythm && (
+            <label className="flex items-center gap-2">Guitar part
+              <select className="min-h-11 rounded bg-[#141312] px-2" value={rhythm ? "rhythm" : "lead"}
+                onChange={(e) => setRhythm(e.target.value === "rhythm")}>
+                <option value="lead">Lead</option><option value="rhythm">Rhythm</option>
+              </select>
+            </label>
+          )}
+          {trackId !== "demo" && analysis && (
+            <>
+            <label className="flex items-center gap-2">Chord vocabulary
+              <select className="rounded bg-[#141312] p-2" value={vocabulary} onChange={(event) => setVocabulary(event.target.value)}>
+                <option value="basic">Basic</option><option value="standard">Standard</option><option value="full">Full</option>
+              </select>
+            </label>
+            <button type="button" className="inline-flex min-h-10 items-center gap-2 rounded border border-[#655b51] px-2 disabled:opacity-40"
+              title="Run track analysis again" disabled={reanalyzing} onClick={() => {
+                if (window.confirm("Reanalyze this track? Changes to detected chords may affect saved corrections.")) void reanalyze();
+              }}>
+              {reanalyzing ? "Analyzing…" : analysis.notes.guitar_rhythm ? "Reanalyze track" : "Analyze rhythm guitar"}
+            </button>
+            </>
+          )}
+          {loop.startSec !== null && loop.endSec !== null && analysis && (
+            <div className="flex basis-full flex-wrap gap-3">
+              {(["startSec", "endSec"] as const).map((edge) => (
+                <label key={edge} className="flex min-w-28 flex-1 flex-col gap-1">
+                  {edge === "startSec" ? "Loop start" : "Loop end"} · {loop[edge]!.toFixed(2)} s
+                  <input type="range" min={0} max={analysis.meta.duration_sec} step="0.01"
+                    value={loop[edge]!} className="studio-slider"
+                    onChange={(event) => {
+                      const time = snapTime(Number(event.target.value));
+                      const start = edge === "startSec" ? time : loop.startSec!;
+                      const end = edge === "endSec" ? time : loop.endSec!;
+                      if (start < end) updateLoop({ ...loop, startSec: start, endSec: end });
+                    }} />
+                </label>
+              ))}
+            </div>
+          )}
+          {loop.startSec !== null && loop.endSec !== null && (
+            <button type="button" className="min-h-11 rounded border border-[#45403A] px-3"
+              onClick={() => setSavedLoops((previous) => {
+                if (previous.some((item) => item.startSec === loop.startSec && item.endSec === loop.endSec)) return previous;
+                return [...previous, { ...loop, enabled: true }];
+              })}>Save loop</button>
+          )}
+          {savedLoops.length > 0 && (
+            <ul aria-label="Saved loops" className="flex basis-full flex-wrap gap-2">
+              {savedLoops.map((item, index) => (
+                <li key={item.startSec + ":" + item.endSec} className="flex rounded border border-[#45403A]">
+                  <button type="button" className="min-h-11 px-3" onClick={() => {
+                    updateLoop(item);
+                    handleSeek(item.startSec!);
+                  }}>{item.startSec?.toFixed(2)}–{item.endSec?.toFixed(2)} s</button>
+                  <button type="button" className="min-h-11 px-3" aria-label={`Remove saved loop ${index + 1}`}
+                    onClick={() => setSavedLoops((previous) => previous.filter((_, i) => i !== index))}>×</button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {analysis?.meta.reference_cents != null && <span className="text-sm text-[#c7bfb5]">
+            Reference pitch {analysis.meta.reference_cents > 0 ? "+" : ""}{analysis.meta.reference_cents} cents.
+            {analysis.meta.tuning_hint ? " " + analysis.meta.tuning_hint + ". Tabs use standard tuning." : ""}
+          </span>}
+          {practiceMessage && <p role="status" className="basis-full text-[#D4845A]">{practiceMessage}</p>}
+        </div>
+        </section>
+
+        {analysis && (() => {
+          const detail = (<ChordProgression
+            chords={transposedChords}
+            soundingChords={soundingChords}
+            beats={analysis.beats} boundaries={analysis.bar_boundaries} meter={analysis.meta.time_signature}
+            bpm={analysis.meta.bpm}
+            activeIndex={activeIndex}
+            playing={isPlaying}
+            capo={capo}
+            suggestedCapo={suggestedCapo}
+            transpose={transposeSemitones}
+            simplify={simplify}
+            onSimplify={setSimplify}
+            onCapo={setCapo}
+            onTranspose={changeTranspose}
+            onSeek={(index) => { setPracticeChord(null); handleSeek(transposedChords[index].start_sec); }}
+            onEdit={setEditedIndex}
+            onAlternative={(index, symbol) => {
+              const original = analysis.chords[index];
+              const corrected = correctedChords[index];
+              const originalSymbol = transposeChord(symbol, capo - transposeSemitones);
+              if (!originalSymbol) return;
+              setCorrections((prior) => ({
+                ...prior, [chordKey(original)]: { ...corrected, symbol: originalSymbol },
+              }));
+            }}
+          />);
+          return <PlayAlong key={trackId} trackId={trackId} title={analysis.meta.title}
+            duration={analysis.meta.duration_sec} chords={transposedChords} activeIndex={activeIndex}
+            time={currentTimeSec} playing={isPlaying} bpm={analysis.meta.bpm * playbackRate}
+            capo={capo} simplify={simplify} onSeek={handleSeek}
+            onViewChange={() => setPracticeChord(null)}
+            practice={<PracticeLoop trackId={trackId} chords={soundingChords} bpm={analysis.meta.bpm}
+              meter={analysis.meta.time_signature} beats={analysis.beats} duration={analysis.meta.duration_sec}
+              arrangement={analysis.arrangement} boundaries={analysis.arrangement?.change_boundaries ?? analysis.bar_boundaries}
+              transpose={transposeSemitones} capo={capo} time={currentTimeSec} playing={isPlaying}
+              detail={detail} onCapo={setCapo} onTranspose={changeTranspose}
+              onPreviewChord={setPracticeChord} onSeek={(time, chord) => { setPracticeChord(chord ?? null); handleSeek(time); }}
+              onLoop={(startSec, endSec) => {
+                handleSeek(startSec);
+                updateLoop({ startSec, endSec, enabled: true });
+              }} />}
+            grid={detail} />;
+        })()}
+
+        {analysis && <ChartCheck key={trackId} title={analysis.meta.title} chords={analysis.chords} onSeek={handleSeek} />}
+
+        <NeckVisualizer instrument={instrument} activeChord={currentDiagram} capo={capo}
+          activeNotes={activeNotes}
+          onVoicing={(symbol, shapeCode) => setVoicings((prior) => ({ ...prior, [symbol]: shapeCode }))}
+          onEdit={activeIndex < 0 ? undefined : () => setEditedIndex(activeIndex)} />
+
+        {editedChord && editedIndex !== null && (
+          <form key={editedIndex + ":" + editedChord.symbol + ":" + editedChord.start_sec}
+            className="flex flex-wrap items-end gap-2 rounded border border-[#2E2B27] p-3 text-sm"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const data = new FormData(event.currentTarget);
+              const raw = String(data.get("symbol")).trim();
+              const symbol = raw.toUpperCase() === "N.C." ? "N.C." : transposeChord(raw, 0);
+              const start_sec = Number(data.get("start"));
+              const end_sec = Number(data.get("end"));
+              const original = analysis?.chords[editedIndex];
+              if (!original || !symbol || start_sec >= end_sec) {
+                setPracticeMessage("Enter a supported chord or N.C. and place the end after the start.");
+                return;
+              }
+              setCorrections((previous) => {
+                const next = { ...previous, [chordKey(original)]: { symbol, start_sec, end_sec } };
+                const before = correctedChords[editedIndex - 1];
+                const after = correctedChords[editedIndex + 1];
+                const sourceBefore = analysis?.chords[editedIndex - 1];
+                const sourceAfter = analysis?.chords[editedIndex + 1];
+                if (before && sourceBefore && start_sec < before.end_sec) {
+                  next[chordKey(sourceBefore)] = { ...before, end_sec: start_sec };
+                }
+                if (after && sourceAfter && end_sec > after.start_sec) {
+                  next[chordKey(sourceAfter)] = { ...after, start_sec: end_sec };
+                }
+                return next;
+              });
+              setPracticeMessage("");
+              setEditedIndex(null);
+            }}>
+            <label>Original key chord <input name="symbol" required className="w-24 rounded bg-[#1C1A18] p-2" autoFocus
+              defaultValue={editedChord.symbol} /></label>
+            <label>Start (s) <input name="start" type="number" required step="any" min={correctedChords[editedIndex - 1] ? correctedChords[editedIndex - 1].start_sec + 0.01 : 0}
+              max={editedChord.end_sec} defaultValue={editedChord.start_sec} className="w-24 rounded bg-[#1C1A18] p-2" /></label>
+            <label>End (s) <input name="end" type="number" required step="any" min={editedChord.start_sec}
+              max={correctedChords[editedIndex + 1] ? correctedChords[editedIndex + 1].end_sec - 0.01 : analysis?.meta.duration_sec}
+              defaultValue={editedChord.end_sec} className="w-24 rounded bg-[#1C1A18] p-2" /></label>
+            <button className="min-h-11 rounded border border-[#45403A] px-3">Save chord</button>
+            <button type="button" className="min-h-11 px-3" onClick={() => setEditedIndex(null)}>Close</button>
+          </form>
+        )}
+
+        {analysis && instrument === "guitar" && <TabEditor notes={editedGuitar} time={currentTimeSec}
+          duration={analysis.meta.duration_sec} onSave={(source, note) => {
+            const prefix = (analysis.meta.vocabulary ?? "legacy") + ":" + (rhythm ? "rhythm" : "lead") + ":";
+            const base = rhythm ? analysis.notes.guitar_rhythm ?? analysis.notes.guitar : analysis.notes.guitar;
+            const original = base.find((item) => item.id === source.id);
+            const key = prefix + source.id + (original ? ":" + original.start_sec + ":" + original.midi : "");
+            setTabEdits((prior) => ({ ...prior, [key]: note }));
+          }} />}
+        <ChordLibrary shape={currentDiagram?.symbol} selected={currentDiagram ? voicings[currentDiagram.symbol] : undefined}
+          onSelect={(symbol, shapeCode) => setVoicings((previous) => ({ ...previous, [symbol]: shapeCode }))} />
+
+        {/* 4-Track Stem Console */}
+        <details className="rounded border border-[#2E2B27] bg-[#1C1A18] p-3">
+          <summary className="min-h-11 cursor-pointer py-2 font-semibold">Stem mixer</summary>
+          <StemMixer isolatedGuitar={trackId === "demo" || analysis?.meta.isolated_guitar} mixer={mixer} levels={levels} onChange={handleMixerChange} />
+        </details>
+      </div>
+    </main>
+  );
+}

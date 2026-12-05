@@ -1,0 +1,14 @@
+[
+  {"id":"open-pop","bpm":104,"loop":["G","D","Em","C"]},
+  {"id":"minor-pop","bpm":116,"loop":["Am","F","C","G"]},
+  {"id":"bright-rock","bpm":128,"loop":["D","A","Bm","G"]},
+  {"id":"slow-ballad","bpm":76,"loop":["C","Am","F","G"]},
+  {"id":"blues-turn","bpm":92,"loop":["E7","A7","E7","B7"]},
+  {"id":"soul-sevenths","bpm":88,"loop":["Cmaj7","Am7","Dm7","G7"]},
+  {"id":"suspended","bpm":96,"loop":["Dsus2","D","G","A"]},
+  {"id":"minor-rock","bpm":122,"loop":["Em","C","G","D"]},
+  {"id":"flat-key","bpm":108,"loop":["Bb","F","Gm","Eb"]},
+  {"id":"sharp-key","bpm":111,"loop":["F#","C#","D#m","B"]},
+  {"id":"pedal-bass","bpm":98,"loop":["D","G","Bm","A"],"inversions":true},
+  {"id":"three-four","bpm":91,"loop":["C","G","Am","F"],"meter":3}
+]
