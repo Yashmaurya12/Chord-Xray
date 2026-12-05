@@ -206,7 +206,7 @@ def get_analysis(track_id: str):
 
 @app.get("/api/tracks/{track_id}/stems/{stem_filename}")
 def get_stem(track_id: str, stem_filename: str):
-    allowed = {"vocals.mp3", "other.mp3", "bass.mp3", "drums.mp3", "guitar.mp3"}
+    allowed = {"vocals.mp3", "other.mp3", "bass.mp3", "drums.mp3", "guitar.mp3", "piano.mp3"}
     if stem_filename not in allowed:
         raise HTTPException(status_code=400, detail="Invalid stem filename")
 

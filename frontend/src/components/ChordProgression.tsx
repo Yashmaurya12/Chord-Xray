@@ -167,8 +167,12 @@ export function ChordProgression({
               </option>)}
           </select>
         </label>
-        <span>Confidence <strong>{current && current.symbol !== "N.C."
-          ? Math.round(current.confidence * 100) + "%" : "—"}</strong></span>
+        <span title="Calibrated confidence is shown when a labeled calibration file is configured.">
+          Confidence <strong>{current && current.symbol !== "N.C."
+            ? Math.round((current.calibrated_confidence ?? current.confidence) * 100) + "%" : "—"}</strong>
+          {current?.raw_confidence != null && current.calibrated_confidence != null &&
+            <small className="ml-1">(raw {Math.round(current.raw_confidence * 100)}%)</small>}
+        </span>
       </div>
       <details className="rounded-lg border border-[#45403a] px-3 py-2">
         <summary className="cursor-pointer text-sm font-semibold">
@@ -220,7 +224,7 @@ export function ChordProgression({
             {chords.slice(visibleStart, visibleStart + count).map((chord, offset) => {
               const index = visibleStart + offset;
               if (!visible[index]) return null;
-              const uncertain = chord.symbol !== "N.C." && chord.confidence < 0.72;
+              const uncertain = chord.symbol !== "N.C." && (chord.low_confidence === true || chord.confidence < 0.72);
               const symbol = simplify ? simplifyChord(chord.symbol) : chord.symbol;
               return <li key={index} className="min-w-0">
                 <button type="button" ref={(element) => {

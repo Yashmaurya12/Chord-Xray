@@ -2,9 +2,13 @@
 import librosa
 import numpy as np
 
+from app.config import settings
 from app.services.analyzer import chord_to_fingering
 from app.schemas.track import ChordEvent
 from app.services.rhythm import HOP, SR
+from app.services.confidence import calibrate_confidence, load_calibration
+from app.services.neural_chords import neural_posteriors
+from app.services.arrangement import PITCH_INDEX
 
 SHARPS = "C C# D D# E F F# G G# A A# B".split()
 FLATS = "C Db D Eb E F Gb G Ab A Bb B".split()
@@ -83,6 +87,80 @@ def quantize_events(events, edges):
     return output
 
 
+def _symbol_parts(symbol):
+    if not symbol or symbol == "N.C.":
+        return None
+    width = 2 if symbol[:2] in PITCH_INDEX else 1
+    root = PITCH_INDEX.get(symbol[:width])
+    quality = symbol[width:]
+    return (root, quality) if root is not None and quality in QUALITIES else None
+
+
+def _ensemble_neural_scores(scores, features, candidates, names):
+    """Blend optional ONNX posteriors with chroma scores; keep legacy on any issue."""
+    result = neural_posteriors(features, settings.neural_chord_model, settings.neural_chord_labels)
+    if result is None:
+        return scores
+    logits, labels = result
+    weight = float(np.clip(settings.neural_chord_weight, 0.0, 1.0))
+    if not weight:
+        return scores
+    mapped = np.zeros((len(features), len(candidates) + 1), dtype=float)
+    model_probabilities = np.exp(logits - logits.max(axis=1, keepdims=True))
+    model_probabilities /= np.maximum(1e-12, model_probabilities.sum(axis=1, keepdims=True))
+    for model_index, label in enumerate(labels):
+        parsed = _symbol_parts(label)
+        if label == "N.C.":
+            candidate_index = len(candidates)
+        elif parsed:
+            root, quality = parsed
+            candidate_index = next((i for i, (pc, kind, _) in enumerate(candidates)
+                                   if pc == root and kind == quality), None)
+        else:
+            candidate_index = None
+        if candidate_index is not None and model_index < logits.shape[1]:
+            mapped[:, candidate_index] += model_probabilities[:, model_index]
+    mapped /= np.maximum(1e-12, mapped.sum(axis=1, keepdims=True))
+    local = np.column_stack((scores, np.full(len(scores), -0.5)))
+    local = np.exp((local - local.max(axis=1, keepdims=True)) / .18)
+    local /= np.maximum(1e-12, local.sum(axis=1, keepdims=True))
+    fused = (1 - weight) * local + weight * mapped
+    return np.log(np.maximum(fused, 1e-12))
+
+
+def verify_chord_events(events, bar_chroma, bar_edges, enabled=True, threshold=.62, calibration=None):
+    """Attach a chroma residual and optional calibrated confidence to each chord slot."""
+    verified = []
+    for event in events:
+        raw = float(event.raw_confidence if event.raw_confidence is not None else event.confidence)
+        residual = None
+        low = None
+        if enabled and event.symbol != "N.C." and len(bar_edges) > 1 and len(bar_chroma):
+            center = (event.start_sec + event.end_sec) / 2
+            bar_index = min(len(bar_chroma) - 1, max(0, int(np.searchsorted(bar_edges, center, side="right") - 1)))
+            parsed = _symbol_parts(event.symbol)
+            observed = np.asarray(bar_chroma[bar_index], dtype=float)
+            if parsed and observed.shape == (12,):
+                root, quality = parsed
+                template = np.zeros(12, dtype=float)
+                template[[(root + interval) % 12 for interval in QUALITIES[quality]]] = 1
+                observed_norm = np.linalg.norm(observed)
+                template_norm = np.linalg.norm(template)
+                similarity = float(np.dot(observed, template) / max(1e-9, observed_norm * template_norm))
+                residual = round(float(np.clip(1 - similarity, 0, 1)), 4)
+                low = residual >= threshold
+        update = {
+            "raw_confidence": round(raw, 4),
+            "calibrated_confidence": calibrate_confidence(raw, calibration),
+            "verification_residual": residual,
+            "low_confidence": low,
+        }
+        if event.symbol != "N.C." and len(event.alternatives) > 3:
+            update["alternatives"] = event.alternatives[:3]
+        verified.append(event.model_copy(update=update))
+    return verified
+
+
 def decode_harmony(guitar, bass, beats, duration, cents, vocabulary="standard", bass_bias=True, bars=None, meter=4):
     boundaries = sorted({0.0, duration, *[t for t in beats if 0 < t < duration]})
     harmonic = librosa.feature.chroma_cqt(y=guitar, sr=SR, hop_length=HOP, tuning=cents / 100)
@@ -142,6 +220,8 @@ def decode_harmony(guitar, bass, beats, duration, cents, vocabulary="standard", 
         | (similarity[intro].max(axis=1) < .72)
     )
     scores[silence] = -.5
+    if settings.neural_chord_model and settings.neural_chord_labels:
+        scores = _ensemble_neural_scores(scores, guitar_beats, candidates, names)
     decode_scores = np.column_stack((scores, np.where(silence, 1, -.5)))
     intro_count = int(np.count_nonzero(intro))
     path = np.argmax(decode_scores[:intro_count], axis=1).tolist()

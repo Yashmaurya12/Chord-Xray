@@ -16,6 +16,19 @@ class Settings(BaseSettings):
     arrangement_review_url: str = ""
     arrangement_review_token: str = ""
     demucs_model: str = "htdemucs"
+    separator_backend: str = "demucs"
+    beat_tracker: str = "librosa"
+    beat_this_checkpoint: str = "final0"
+    beat_this_dbn: bool = False
+    neural_chord_model: Path | None = None
+    neural_chord_labels: Path | None = None
+    neural_chord_weight: float = 0.25
+    verify_chords: bool = True
+    chord_residual_threshold: float = 0.62
+    confidence_calibration: Path | None = None
+    guitar_tuning: str = "auto"
+    bass_strings: int = 0
+    fretboard_position: int | None = None
     device: str = "auto"
     sample_rate: int = 44100
     max_upload_mb: int = 100
@@ -28,6 +41,13 @@ class Settings(BaseSettings):
     @property
     def cors_origin_list(self) -> List[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+    @property
+    def bass_tuning(self) -> dict[int, int]:
+        # MIDI values indexed from the highest string down, matching NoteEvent.string.
+        return {1: 43, 2: 38, 3: 33, 4: 28} if self.bass_strings != 5 else {
+            1: 43, 2: 38, 3: 33, 4: 28, 5: 23
+        }
 
     class Config:
         env_prefix = "CHORD_XRAY_"
@@ -94,8 +114,11 @@ def dependency_status() -> dict:
         has_yt_dlp = importlib.util.find_spec("yt_dlp") is not None
         has_demucs = importlib.util.find_spec("demucs") is not None
         has_basic_pitch = importlib.util.find_spec("basic_pitch") is not None
+        has_beat_this = importlib.util.find_spec("beat_this") is not None
+        has_onnxruntime = importlib.util.find_spec("onnxruntime") is not None
     except (ImportError, ValueError):
         has_yt_dlp = has_demucs = has_basic_pitch = False
+        has_beat_this = has_onnxruntime = False
     checkpoints = list((settings.storage_dir / "torch" / "hub" / "checkpoints").glob("*.th"))
     try:
         import torch
@@ -121,4 +144,17 @@ def dependency_status() -> dict:
         "disk": {"free_bytes": disk.free, "total_bytes": disk.total,
                  "free_gb": round(disk.free / (1024 ** 3), 2)},
         "demo": {"available": True, "path": "/studio/demo", "kind": "browser-synthesized"},
+        "phase2": {
+            "beat_tracker": settings.beat_tracker,
+            "beat_this_available": has_beat_this,
+            "neural_chords_ready": bool(settings.neural_chord_model and settings.neural_chord_labels
+                                         and settings.neural_chord_model.is_file()
+                                         and settings.neural_chord_labels.is_file() and has_onnxruntime),
+            "verification_enabled": settings.verify_chords,
+            "calibration_ready": bool(settings.confidence_calibration and settings.confidence_calibration.is_file()),
+            "separator_backend": settings.separator_backend,
+            "separator_model": settings.demucs_model,
+            "guitar_tuning": settings.guitar_tuning,
+            "bass_strings": settings.bass_strings or "auto",
+        },
     }

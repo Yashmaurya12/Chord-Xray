@@ -13,6 +13,12 @@ GUITAR_TUNING: Dict[int, int] = {
     5: 45,  # A2
     6: 40,  # E2
 }
+GUITAR_TUNINGS: Dict[str, Dict[int, int]] = {
+    "standard": GUITAR_TUNING,
+    "half_step_down": {1: 63, 2: 58, 3: 54, 4: 49, 5: 44, 6: 39},
+    "drop_d": {1: 64, 2: 59, 3: 55, 4: 50, 5: 45, 6: 38},
+    "dadgad": {1: 62, 2: 57, 3: 55, 4: 50, 5: 45, 6: 38},
+}
 
 BASS_TUNING: Dict[int, int] = {
     1: 43,  # G2
@@ -87,6 +93,8 @@ def solve_fretboard_viterbi(
     raw_notes: List[Dict],
     instrument: str = "guitar",
     max_fret: int = 24,
+    tuning: Optional[Dict[int, int]] = None,
+    position: Optional[int] = None,
 ) -> List[NoteEvent]:
     """
     Map raw transcribed MIDI notes to ergonomically optimal (string, fret)
@@ -95,7 +103,7 @@ def solve_fretboard_viterbi(
     if not raw_notes:
         return []
 
-    tuning = GUITAR_TUNING if instrument == "guitar" else BASS_TUNING
+    tuning = tuning or (GUITAR_TUNING if instrument == "guitar" else BASS_TUNING)
     prefix = "n" if instrument == "guitar" else "b"
 
     # Build candidate lists; drop notes outside instrument range
@@ -103,6 +111,11 @@ def solve_fretboard_viterbi(
     candidate_lists: List[List[Tuple[int, int]]] = []
     for note in raw_notes:
         cands = get_candidates(note["midi"], tuning, max_fret=max_fret)
+        if position is not None and position > 0:
+            restricted = [(string, fret) for string, fret in cands
+                          if fret == 0 or position <= fret <= position + 4]
+            if restricted:
+                cands = restricted
         if cands:
             valid_notes.append(note)
             candidate_lists.append(cands)
@@ -166,12 +179,12 @@ def solve_fretboard_viterbi(
     return result
 
 
-def solve_rhythm_fretboard(raw_notes: List[Dict]) -> List[NoteEvent]:
+def solve_rhythm_fretboard(raw_notes: List[Dict], tuning: Optional[Dict[int, int]] = None) -> List[NoteEvent]:
     """Keep overlapping notes on distinct strings, favoring comfortable frets."""
     occupied_until: Dict[int, float] = {}
     result: List[NoteEvent] = []
     for index, note in enumerate(raw_notes):
-        positions = sorted(get_candidates(note["midi"], GUITAR_TUNING),
+        positions = sorted(get_candidates(note["midi"], tuning or GUITAR_TUNING),
                            key=lambda pair: _emission_cost(*pair))
         start = note["start_sec"]
         position = next((pair for pair in positions if occupied_until.get(pair[0], 0) <= start), None)

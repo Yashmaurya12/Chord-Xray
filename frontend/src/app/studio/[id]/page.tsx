@@ -36,6 +36,8 @@ const INITIAL_MIXER: MixerMap = {
   guitar: { gain: 1.0, muted: false, solo: false },
   bass: { gain: 1.0, muted: false, solo: false },
   drums: { gain: 1.0, muted: false, solo: false },
+  other: { gain: 1.0, muted: false, solo: false },
+  piano: { gain: 1.0, muted: false, solo: false },
 };
 
 type Correction = Pick<ChordEvent, "symbol" | "start_sec" | "end_sec">;
@@ -68,6 +70,8 @@ function StudioSession({ trackId }: { trackId: string }) {
     guitar: 0,
     bass: 0,
     drums: 0,
+    other: 0,
+    piano: 0,
   });
   const [loop, setLoop] = useState<LoopRegion>({
     enabled: false,
@@ -78,6 +82,8 @@ function StudioSession({ trackId }: { trackId: string }) {
   const [simplify, setSimplify] = useState(false);
   const hasSavedCapo = useRef(false);
   const [capo, setCapo] = useState(0);
+  const [manualTuning, setManualTuning] = useState("auto");
+  const [handPosition, setHandPosition] = useState<number | undefined>();
   const [voicings, setVoicings] = useState<Record<string, string>>({});
   const [corrections, setCorrections] = useState<Record<string, Correction>>({});
   const [tabEdits, setTabEdits] = useState<Record<string, NoteEvent | null>>({});
@@ -147,21 +153,25 @@ function StudioSession({ trackId }: { trackId: string }) {
   const transposedNotes = useMemo(() => {
     if (!analysis) return { guitar: [], bass: [] };
     const guitar = editedGuitar;
+    const tuningName = manualTuning === "auto" ? analysis.meta.tuning ?? "standard" : manualTuning;
     return {
-      guitar: transposeNotes(guitar, "guitar", transposeSemitones, capo, rhythm),
-      bass: transposeNotes(analysis.notes.bass, "bass", transposeSemitones),
+      guitar: transposeNotes(guitar, "guitar", transposeSemitones, capo, rhythm, tuningName, handPosition),
+      bass: transposeNotes(analysis.notes.bass, "bass", transposeSemitones, 0, false,
+        analysis.meta.bass_strings === 5 ? "bass5" : "bass4"),
     };
-  }, [analysis, transposeSemitones, capo, rhythm, editedGuitar]);
+  }, [analysis, transposeSemitones, capo, rhythm, editedGuitar, manualTuning, handPosition]);
 
   useEffect(() => {
     try {
       const saved = JSON.parse(localStorage.getItem(sessionKey) ?? "{}");
       setPlaybackRate(saved.playbackRate ?? 1);
       setTransposeSemitones(saved.transposeSemitones ?? 0);
-      setMixer(saved.mixer ?? INITIAL_MIXER);
+      setMixer({ ...INITIAL_MIXER, ...saved.mixer });
       if (saved.loop) setLoop(saved.loop);
       hasSavedCapo.current = Number.isInteger(saved.capo);
       setCapo(saved.capo ?? 0);
+      setManualTuning(saved.manualTuning ?? "auto");
+      setHandPosition(saved.handPosition ?? undefined);
       setVoicings(saved.voicings ?? {});
       setCorrections(saved.corrections ?? {});
       setTabEdits(saved.tabEdits ?? {});
@@ -192,13 +202,14 @@ function StudioSession({ trackId }: { trackId: string }) {
     engine.setLoop(loop);
     try {
       localStorage.setItem(sessionKey, JSON.stringify({
-        playbackRate, transposeSemitones, mixer, loop, capo, voicings, corrections, tabEdits, vocabulary, rhythm, snap, countIn, savedLoops,
+        playbackRate, transposeSemitones, mixer, loop, capo, manualTuning, handPosition,
+        voicings, corrections, tabEdits, vocabulary, rhythm, snap, countIn, savedLoops,
       }));
     } catch {
       setPracticeMessage("Settings could not be saved in this browser.");
     }
   }, [sessionKey, restored, isReady, playbackRate, transposeSemitones, mixer, loop,
-    capo, voicings, corrections, tabEdits, vocabulary, rhythm, snap, countIn, savedLoops]);
+    capo, manualTuning, handPosition, voicings, corrections, tabEdits, vocabulary, rhythm, snap, countIn, savedLoops]);
 
   // Latest state refs for 60fps requestAnimationFrame loop without re-subscribing
   const stateRef = useRef({
@@ -690,10 +701,32 @@ function StudioSession({ trackId }: { trackId: string }) {
               ))}
             </ul>
           )}
-          {analysis?.meta.reference_cents != null && <span className="text-sm text-[#c7bfb5]">
-            Reference pitch {analysis.meta.reference_cents > 0 ? "+" : ""}{analysis.meta.reference_cents} cents.
-            {analysis.meta.tuning_hint ? " " + analysis.meta.tuning_hint + ". Tabs use standard tuning." : ""}
-          </span>}
+          {analysis && <div className="flex flex-wrap items-center gap-3 text-sm text-[#c7bfb5]">
+            {analysis.meta.reference_cents != null && <span>Reference pitch {analysis.meta.reference_cents > 0 ? "+" : ""}{analysis.meta.reference_cents} cents.</span>}
+            <label>Guitar tuning
+              <select className="ml-2 rounded border border-[#45403A] bg-[#141312] p-2" value={manualTuning}
+                onChange={(event) => setManualTuning(event.target.value)}>
+                <option value="auto">Auto ({analysis.meta.tuning ?? "standard"})</option>
+                <option value="standard">Standard E A D G B E</option>
+                <option value="half_step_down">Half-step down</option>
+                <option value="drop_d">Drop D</option>
+                <option value="dadgad">DADGAD</option>
+              </select>
+            </label>
+            <label>Hand position
+              <select className="ml-2 rounded border border-[#45403A] bg-[#141312] p-2"
+                value={handPosition ?? "auto"}
+                onChange={(event) => setHandPosition(event.target.value === "auto" ? undefined : Number(event.target.value))}>
+                <option value="auto">Auto</option>
+                <option value="1">1st position</option>
+                <option value="5">5th position</option>
+                <option value="9">9th position</option>
+                <option value="12">12th position</option>
+              </select>
+            </label>
+            {analysis.meta.tuning_hint && <span>{analysis.meta.tuning_hint}; check the chart against your instrument.</span>}
+            {analysis.meta.bass_strings === 5 && <span>Bass tuning estimate: 5 strings.</span>}
+          </div>}
           {practiceMessage && <p role="status" className="basis-full text-[#D4845A]">{practiceMessage}</p>}
         </div>
         </section>
@@ -805,10 +838,12 @@ function StudioSession({ trackId }: { trackId: string }) {
         <ChordLibrary shape={currentDiagram?.symbol} selected={currentDiagram ? voicings[currentDiagram.symbol] : undefined}
           onSelect={(symbol, shapeCode) => setVoicings((previous) => ({ ...previous, [symbol]: shapeCode }))} />
 
-        {/* 4-Track Stem Console */}
+        {/* Stem Console */}
         <details className="rounded border border-[#2E2B27] bg-[#1C1A18] p-3">
           <summary className="min-h-11 cursor-pointer py-2 font-semibold">Stem mixer</summary>
-          <StemMixer isolatedGuitar={trackId === "demo" || analysis?.meta.isolated_guitar} mixer={mixer} levels={levels} onChange={handleMixerChange} />
+          <StemMixer isolatedGuitar={trackId === "demo" || analysis?.meta.isolated_guitar}
+            availableStems={analysis ? (Object.keys(analysis.stems) as StemKey[]).filter((key) => !!analysis.stems[key]) : ["vocals", "guitar", "bass", "drums"]}
+            mixer={mixer} levels={levels} onChange={handleMixerChange} />
         </details>
       </div>
     </main>

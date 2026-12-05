@@ -20,8 +20,9 @@ from app.schemas.track import (
 )
 from app.storage_manager import evict_cache
 from app.services.music_analysis import analyze_stems
-from app.services.guitar_tabs import assign_guitar_tab, infer_tuning, playable_voicing, verify_onsets
-from app.services.fretboard import GUITAR_TUNING, solve_fretboard_viterbi, solve_rhythm_fretboard
+from app.services.guitar_tabs import (assign_guitar_tab, detect_bass_strings, detect_guitar_tuning,
+                                     infer_tuning, playable_voicing, verify_onsets)
+from app.services.fretboard import BASS_TUNING, GUITAR_TUNING, GUITAR_TUNINGS, solve_fretboard_viterbi, solve_rhythm_fretboard
 from app.services.transcriber import _filter_lead_line
 from app.services.separator import separate_stems
 from app.services.transcriber import transcribe_guitar_and_bass
@@ -226,6 +227,7 @@ def _run_pipeline(job_id: str) -> None:
         stage_started = time.perf_counter()
         _update_job(job_id, status=JobStatus.PROCESSING, progress=10.0, stage="separating_stems")
         stems = separate_stems(wav_path, track_dir)
+        guitar_path = stems.get("guitar", stems["other"])
         _log_stage("separate", stage_started, track_id)
         if _cancel_if_requested(job_id):
             return
@@ -246,11 +248,13 @@ def _run_pipeline(job_id: str) -> None:
             meta=TrackMeta(title=title, duration_sec=duration_sec, sample_rate=settings.sample_rate,
                            bpm=rhythm.bpm, time_signature=f"{rhythm.meter}/4",
                            suggested_capo=arrangement["capo"], key=key, reference_cents=cents,
-                           vocabulary=vocabulary, isolated_guitar=stems["other"].name == "guitar.mp3"),
+                           vocabulary=vocabulary, isolated_guitar="guitar" in stems),
             stems=StemUrls(vocals=f"/api/tracks/{track_id}/stems/vocals.mp3",
-                           guitar=f"/api/tracks/{track_id}/stems/{stems['other'].name}",
+                           guitar=f"/api/tracks/{track_id}/stems/{guitar_path.name}",
                            bass=f"/api/tracks/{track_id}/stems/bass.mp3",
-                           drums=f"/api/tracks/{track_id}/stems/drums.mp3"),
+                           drums=f"/api/tracks/{track_id}/stems/drums.mp3",
+                           other=f"/api/tracks/{track_id}/stems/other.mp3" if "guitar" in stems else None,
+                           piano=f"/api/tracks/{track_id}/stems/piano.mp3" if "piano" in stems else None),
             beats=rhythm.beats, bar_boundaries=rhythm.bars, arrangement=arrangement,
             chords=chords, notes=NotesByInstrument())
         preview_path = _preview_path(job_id)
@@ -261,7 +265,7 @@ def _run_pipeline(job_id: str) -> None:
 
         stage_started = time.perf_counter()
         _update_job(job_id, progress=70.0, stage="transcribing_notes")
-        raw_notes = transcribe_guitar_and_bass(stems["other"], stems["bass"])
+        raw_notes = transcribe_guitar_and_bass(guitar_path, stems["bass"])
         _log_stage("transcribe", stage_started, track_id)
         if _cancel_if_requested(job_id):
             return
@@ -269,8 +273,17 @@ def _run_pipeline(job_id: str) -> None:
         stage_started = time.perf_counter()
         _update_job(job_id, progress=90.0, stage="solving_fretboard")
         guitar_verified = verify_onsets(raw_notes["guitar_rhythm"], rhythm.onsets)
-        guitar_notes = assign_guitar_tab(_filter_lead_line(guitar_verified), chords)
-        bass_notes = solve_fretboard_viterbi(raw_notes["bass"], instrument="bass")
+        tuning_name = detect_guitar_tuning(guitar_verified, settings.guitar_tuning)
+        guitar_tuning = GUITAR_TUNINGS.get(tuning_name, GUITAR_TUNING)
+        bass_string_count = detect_bass_strings(raw_notes["bass"], settings.bass_strings)
+        bass_tuning = BASS_TUNING if bass_string_count == 4 else {1: 43, 2: 38, 3: 33, 4: 28, 5: 23}
+        chords = [chord.model_copy(update={"fingering_frets": list(playable_voicing(
+            chord.symbol, tuple(guitar_tuning[string] for string in range(6, 0, -1)),
+            tuple(chord.fingering_frets)))}) for chord in chords]
+        guitar_notes = assign_guitar_tab(_filter_lead_line(guitar_verified), chords,
+                                         tuning=guitar_tuning, position=settings.fretboard_position)
+        bass_notes = solve_fretboard_viterbi(raw_notes["bass"], instrument="bass",
+                                             tuning=bass_tuning, position=settings.fretboard_position)
         _log_stage("fretboard", stage_started, track_id)
 
         analysis = TrackAnalysis(
@@ -285,14 +298,18 @@ def _run_pipeline(job_id: str) -> None:
                 key=key,
                 reference_cents=cents,
                 tuning_hint=infer_tuning(guitar_verified),
+                tuning=tuning_name,
+                bass_strings=bass_string_count,
                 vocabulary=vocabulary,
-                isolated_guitar=stems["other"].name == "guitar.mp3",
+                isolated_guitar="guitar" in stems,
             ),
             stems=StemUrls(
                 vocals=f"/api/tracks/{track_id}/stems/vocals.mp3",
-                guitar=f"/api/tracks/{track_id}/stems/{stems['other'].name}",
+                guitar=f"/api/tracks/{track_id}/stems/{guitar_path.name}",
                 bass=f"/api/tracks/{track_id}/stems/bass.mp3",
                 drums=f"/api/tracks/{track_id}/stems/drums.mp3",
+                other=f"/api/tracks/{track_id}/stems/other.mp3" if "guitar" in stems else None,
+                piano=f"/api/tracks/{track_id}/stems/piano.mp3" if "piano" in stems else None,
             ),
             beats=rhythm.beats,
             bar_boundaries=rhythm.bars,

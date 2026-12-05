@@ -10,6 +10,12 @@ const GUITAR_TUNING: Record<number, number> = {
   5: 45, // A2
   6: 40, // E2
 };
+const GUITAR_TUNINGS: Record<string, Record<number, number>> = {
+  standard: GUITAR_TUNING,
+  half_step_down: { 1: 63, 2: 58, 3: 54, 4: 49, 5: 44, 6: 39 },
+  drop_d: { 1: 64, 2: 59, 3: 55, 4: 50, 5: 45, 6: 38 },
+  dadgad: { 1: 62, 2: 57, 3: 55, 4: 50, 5: 45, 6: 38 },
+};
 
 const BASS_TUNING: Record<number, number> = {
   1: 43, // G2
@@ -76,17 +82,24 @@ export function transposeNotes(
   instrument: InstrumentMode,
   semitones: number,
   capo = 0,
-  polyphonic = false
+  polyphonic = false,
+  tuningName = "standard",
+  position?: number
 ): NoteEvent[] {
-  if ((!semitones && !capo) || notes.length === 0) return notes;
+  if ((!semitones && !capo && tuningName === (instrument === "guitar" ? "standard" : "bass4") && !position) || notes.length === 0) return notes;
 
-  const tuning = instrument === "guitar" ? GUITAR_TUNING : BASS_TUNING;
+  const tuning = instrument === "guitar" ? (GUITAR_TUNINGS[tuningName] ?? GUITAR_TUNING)
+    : tuningName === "bass5" ? { 1: 43, 2: 38, 3: 33, 4: 28, 5: 23 } : BASS_TUNING;
   const shifted = notes.map((note) => {
     const midi = note.midi + semitones;
     return { ...note, midi, pitch_name: midiToPitchName(midi) };
   });
-  const candidateLists = shifted.map((note) =>
-    getCandidates(note.midi - capo, tuning, 24 - capo));
+  const candidateLists = shifted.map((note) => {
+    const candidates = getCandidates(note.midi - capo, tuning, 24 - capo);
+    if (!position) return candidates;
+    const limited = candidates.filter(([, fret]) => fret === 0 || (position <= fret && fret <= position + 4));
+    return limited.length ? limited : candidates;
+  });
   if (polyphonic) {
     const occupiedUntil = new Map<number, number>();
     return shifted.flatMap((note, index) => {

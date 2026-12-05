@@ -15,6 +15,7 @@ htmlcov/
 # Local audio analysis, model weights, and job cache
 backend/app/storage/cache/
 backend/app/storage/torch/
+backend/app/storage/analysis_queue.sqlite3
 backend/evaluation/local-*.json
 backend/evaluation/real-*.json
 
@@ -23,6 +24,8 @@ node_modules/
 .next/
 out/
 *.tsbuildinfo
+test-results/
+playwright-report/
 
 # Editor and OS files
 .DS_Store

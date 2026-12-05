@@ -1,4 +1,4 @@
-export type StemKey = "vocals" | "guitar" | "bass" | "drums";
+export type StemKey = "vocals" | "guitar" | "bass" | "drums" | "other" | "piano";
 
 export type InstrumentMode = "guitar" | "bass";
 
@@ -13,6 +13,8 @@ export interface TrackMeta {
   key?: string | null;
   reference_cents?: number | null;
   tuning_hint?: string | null;
+  tuning?: string;
+  bass_strings?: number;
   vocabulary?: "basic" | "standard" | "full" | null;
 }
 
@@ -21,6 +23,8 @@ export interface StemUrls {
   guitar: string;
   bass: string;
   drums: string;
+  other?: string | null;
+  piano?: string | null;
 }
 
 export interface ChordEvent {
@@ -29,6 +33,10 @@ export interface ChordEvent {
   symbol: string;
   fingering_frets: number[]; // [low_E, A, D, G, B, high_e], -1 = muted
   confidence: number;
+  raw_confidence?: number | null;
+  calibrated_confidence?: number | null;
+  verification_residual?: number | null;
+  low_confidence?: boolean | null;
   alternatives?: string[];
   bass_note?: string | null;
 }
@@ -39,7 +47,7 @@ export interface NoteEvent {
   end_sec: number;
   midi: number;
   pitch_name: string;
-  string: number; // 1..6 for guitar, 1..4 for bass
+  string: number; // 1..6 for guitar, 1..5 for bass
   fret: number;   // 0..24
   velocity: number;
   confidence?: number | null;

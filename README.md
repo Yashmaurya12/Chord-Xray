@@ -102,7 +102,20 @@ Backend settings use the `CHORD_XRAY_` environment prefix. Common options:
 | --- | --- | --- |
 | `CHORD_XRAY_STORAGE_DIR` | Local storage root | `backend/app/storage` |
 | `CHORD_XRAY_CACHE_DIR` | Analysis and stem cache | `backend/app/storage/cache` |
-| `CHORD_XRAY_DEMUCS_MODEL` | Separation model (`htdemucs` or `htdemucs_6s`) | `htdemucs` |
+| `CHORD_XRAY_DEMUCS_MODEL` | Separation model (`htdemucs`, `htdemucs_ft`, or `htdemucs_6s`) | `htdemucs` |
+| `CHORD_XRAY_SEPARATOR_BACKEND` | Registered separation adapter | `demucs` |
+| `CHORD_XRAY_BEAT_TRACKER` | Beat backend (`librosa` or optional `beat_this`) | `librosa` |
+| `CHORD_XRAY_BEAT_THIS_CHECKPOINT` | Beat This! checkpoint name or local file | `final0` |
+| `CHORD_XRAY_BEAT_THIS_DBN` | Request optional DBN postprocessing (requires a compatible madmom install) | `false` |
+| `CHORD_XRAY_NEURAL_CHORD_MODEL` | Optional ONNX chord model path | unset |
+| `CHORD_XRAY_NEURAL_CHORD_LABELS` | JSON labels matching the ONNX output classes | unset |
+| `CHORD_XRAY_NEURAL_CHORD_WEIGHT` | Posterior blend weight from 0 to 1 | `0.25` |
+| `CHORD_XRAY_VERIFY_CHORDS` | Add chroma residual and low-confidence flags | `true` |
+| `CHORD_XRAY_CHORD_RESIDUAL_THRESHOLD` | Residual above which a chord slot is flagged | `0.62` |
+| `CHORD_XRAY_CONFIDENCE_CALIBRATION` | Optional isotonic calibration JSON path | unset |
+| `CHORD_XRAY_GUITAR_TUNING` | Guitar tuning override (`auto`, `standard`, `half_step_down`, `drop_d`, `dadgad`) | `auto` |
+| `CHORD_XRAY_BASS_STRINGS` | Bass strings (`0` auto, `4`, or `5`) | `0` |
+| `CHORD_XRAY_FRETBOARD_POSITION` | Optional first fret of a five-fret hand window | unset |
 | `CHORD_XRAY_SAMPLE_RATE` | Analysis/output sample rate | `44100` |
 | `CHORD_XRAY_MAX_UPLOAD_MB` | Maximum upload size | `100` |
 | `CHORD_XRAY_DEVICE` | Demucs device (`auto`, `cuda`, `mps`, or `cpu`) | `auto` |
@@ -117,6 +130,16 @@ Backend settings use the `CHORD_XRAY_` environment prefix. Common options:
 
 The frontend uses `NEXT_PUBLIC_API_URL` to find the backend when needed. The Spotify search route accepts `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, and optional `SPOTIFY_MARKET`; the main song search workflow uses the backend YouTube search. Docker Compose sets the frontend API address to `http://localhost:8000` for browser access.
 
+### Phase 2 accuracy options
+
+Librosa remains the default beat tracker. To try the optional Beat This! adapter, install its package and set `CHORD_XRAY_BEAT_TRACKER=beat_this`; it can download the configured checkpoint on first use. If the package, checkpoint, or inference fails, the analyzer logs the reason and uses librosa. The optional DBN mode follows Beat This!'s documented madmom postprocessor and is off by default. The synthetic benchmark records which tracker actually ran; keep librosa as the default unless labeled evaluation shows a gain. [Beat This! inference API](https://github.com/CPJKU/beat_this).
+
+The chroma/Viterbi decoder remains the normal chord source. Neural fusion is opt-in and needs both `onnxruntime` and a user-supplied ONNX model plus a JSON label list, for example `{"labels":["C","Am","F","G","N.C."]}`. The model input is a beat-synchronous sequence with 12 chroma values per step (`[steps,12]` or `[1,steps,12]`); its output must contain one logit row per step and one column per label. Missing files, an unsupported model shape, or inference errors are logged and fall back to chroma/Viterbi. No neural checkpoint is bundled, and the current benchmark does not show a neural-model gain.
+
+Chord verification compares each chosen slot with the matching bar's observed chroma. It adds `verification_residual` and `low_confidence`, preserves the selected chord, and retains up to three alternatives. Existing `confidence` remains the raw value; `raw_confidence` makes that explicit. `calibrated_confidence` is only populated when a calibration file is configured. To fit one from labeled samples, provide JSON such as `{"samples":[{"raw_confidence":0.7,"correct":true},{"raw_confidence":0.4,"correct":false}]}` and run `python -m evaluation.calibrate_confidence samples.json --output calibration.json`. Calibration is only as representative as its labeled examples; no calibration curve is bundled because no independent labeled real-song set is currently available.
+
+The studio can remap notes to standard, half-step-down, Drop D, or DADGAD tuning and constrain guitar fingering to a five-fret position. Auto tuning suggestions are heuristic and should be checked against the recording. Bass detection supports four or five strings; an explicit `CHORD_XRAY_BASS_STRINGS` value overrides auto detection. `htdemucs_ft` and `htdemucs_6s` can be selected with `CHORD_XRAY_DEMUCS_MODEL`; the six-stem model adds guitar, piano, and other tracks to the mixer. If an optional model fails, separation falls back to `htdemucs`. The piano stem may be weak on some material, so listen before relying on it.
+
 ## API
 
 All API paths are served by FastAPI at the backend origin.
@@ -124,7 +147,7 @@ All API paths are served by FastAPI at the backend origin.
 | Method and path | Purpose |
 | --- | --- |
 | `GET /health` | Backend status check |
-| `GET /health/details` | FFmpeg, yt-dlp, Demucs/model, Basic Pitch, compute device, and disk checks |
+| `GET /health/details` | FFmpeg, yt-dlp, Demucs/model, Basic Pitch, compute device, disk, and optional Phase 2 setup checks |
 | `GET /api/setup/prefetch` | Read separation-model setup status |
 | `POST /api/setup/prefetch` | Start downloading/loading Demucs weights in the background |
 | `GET /api/search/youtube?q=...` | Search YouTube recordings |
@@ -150,12 +173,12 @@ The setup page at `/setup` checks installed tools and model availability and off
 
 ## Analysis notes and limits
 
-- Demucs' default four-stem model groups guitar with other accompaniment. Chords may therefore include piano or other harmonic material. `htdemucs_6s` can provide isolated guitar, but its other accompaniment channels are not part of the current four-stem playback mix.
+- Demucs' standard four-stem model groups guitar with other accompaniment. `htdemucs_6s` can provide isolated guitar, piano, and other stems; the six-stem mixer exposes all of them.
 - Beat, meter, downbeat, section, and chord estimates can be ambiguous, especially for short intros, unusual meters, sparse audio, or recordings with prominent vocals/melody. The progression is a practice suggestion, not a verified transcription.
 - The detailed chord timeline preserves the decoded analysis. The progression view summarizes that evidence into bar/half-bar slots and repeat candidates.
 - Strum directions are inferred suggestions based on onset timing and the alternating down/up convention. `x` indicates a percussive transient with weak chroma; the source audio does not prove the player's actual picking direction or muting technique.
-- Reference pitch does not establish a guitar's string tuning. Tuning hints are suggestions; fret assignment assumes standard guitar tuning unless changed by the player.
-- Chord confidence combines template similarity and candidate margin. Repeat fit measures agreement among selected bar slots. Neither value is a calibrated probability.
+- Reference pitch does not establish a guitar's string tuning. Detected tuning and bass string count are suggestions; use the studio selectors to correct the tuning and re-map frets.
+- Raw chord confidence combines template similarity and candidate margin. A configured isotonic curve adds calibrated confidence separately. Without a calibration file, confidence is uncalibrated; repeat fit measures agreement among selected bar slots, not a probability.
 - Browser storage is local to the browser profile and device. Clearing browser data removes practice edits and preferences.
 - Lyrics depend on a matching external lyric result and may be absent or imperfect.
 - Stem separation, transcription, and MIDI inference vary by recording and hardware. The synthetic benchmark does not measure real-world separation quality, browser playback, or exact physical fingering.

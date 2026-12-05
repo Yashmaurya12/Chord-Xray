@@ -7,14 +7,16 @@ interface StemMixerProps {
   isolatedGuitar?: boolean;
   mixer: MixerMap;
   levels: Record<StemKey, number>;
+  availableStems?: StemKey[];
   onChange: (next: MixerMap) => void;
 }
-
 const STEM_LABELS: { key: StemKey; label: string }[] = [
   { key: "vocals", label: "VOCALS" },
-  { key: "guitar", label: "GUITAR & OTHER" },
+  { key: "guitar", label: "GUITAR" },
   { key: "bass", label: "BASS" },
   { key: "drums", label: "DRUMS" },
+  { key: "other", label: "OTHER" },
+  { key: "piano", label: "PIANO" },
 ];
 
 function gainToDb(gain: number): string {
@@ -23,8 +25,7 @@ function gainToDb(gain: number): string {
   const sign = db > 0 ? "+" : "";
   return `${sign}${db.toFixed(1)} dB`;
 }
-
-export function StemMixer({ isolatedGuitar, mixer, levels, onChange }: StemMixerProps) {
+export function StemMixer({ isolatedGuitar, availableStems = ["vocals", "guitar", "bass", "drums"], mixer, levels, onChange }: StemMixerProps) {
   const toggleMute = (key: StemKey) => {
     onChange({
       ...mixer,
@@ -46,13 +47,13 @@ export function StemMixer({ isolatedGuitar, mixer, levels, onChange }: StemMixer
     });
   };
 
-  const anySolo = STEM_KEYS_LIST.some((k) => mixer[k].solo);
+  const anySolo = availableStems.some((k) => mixer[k].solo);
 
   return (
     <div className="bg-[#1C1A18] border border-[#2E2B27] rounded-sm p-4 flex flex-col gap-3">
       <div className="flex items-center justify-between border-b border-[#2E2B27] pb-2">
         <span className="text-[11px] font-semibold tracking-[0.12em] text-[#968E84] uppercase">
-          4-Track Stem Console
+          {availableStems.length}-Track Stem Console
         </span>
         <span className="font-mono-tabular text-sm text-[#c7bfb5]">
           {anySolo ? "SOLO ACTIVE" : "STEREO BUS"}
@@ -60,8 +61,8 @@ export function StemMixer({ isolatedGuitar, mixer, levels, onChange }: StemMixer
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-        {STEM_LABELS.map(({ key, label: defaultLabel }) => {
-          const label = key === "guitar" && isolatedGuitar ? "GUITAR" : defaultLabel;
+        {STEM_LABELS.filter(({ key }) => availableStems.includes(key)).map(({ key, label: defaultLabel }) => {
+          const label = key === "guitar" && !isolatedGuitar ? "GUITAR & OTHER" : defaultLabel;
           const st = mixer[key];
           const isSilenced = st.muted || (anySolo && !st.solo);
           const meterPct = isSilenced ? 0 : Math.min(100, Math.round((levels[key] || 0) * 260));
@@ -139,5 +140,3 @@ export function StemMixer({ isolatedGuitar, mixer, levels, onChange }: StemMixer
     </div>
   );
 }
-
-const STEM_KEYS_LIST: StemKey[] = ["vocals", "guitar", "bass", "drums"];

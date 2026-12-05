@@ -133,6 +133,7 @@ def run(case, skip_tabs=False):
         expected_downbeats = [index * bar + .025 for index in range(int(duration / bar))]
         result = {
             "id": case["id"], "estimated_bpm": rhythm.bpm, "estimated_meter": rhythm.meter,
+            "rhythm_tracker": rhythm.tracker,
             "beat_f_measure": event_f_measure(rhythm.beats, expected_beats),
             "downbeat_f_measure": event_f_measure(rhythm.bars[:-1], expected_downbeats),
             "meter_accuracy": float(rhythm.meter == case.get("meter", 4)),
@@ -176,7 +177,12 @@ def main():
             if key == "id":
                 continue
             values = [row[key] for row in results]
-            summary[key] = {metric: mean(value[metric] for value in values) for metric in values[0]} if isinstance(values[0], dict) else mean(values)
+            if isinstance(values[0], dict):
+                summary[key] = {metric: mean(value[metric] for value in values) for metric in values[0]}
+            elif isinstance(values[0], str):
+                summary[key] = {value: values.count(value) for value in sorted(set(values))}
+            else:
+                summary[key] = mean(values)
     if args.report:
         args.report.write_text(json.dumps({"dataset": "Synthetic isolated stems", "results": results,
                                           "macro_average": summary}, indent=2), encoding="utf-8")

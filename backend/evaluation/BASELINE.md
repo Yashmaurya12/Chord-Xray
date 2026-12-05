@@ -54,3 +54,18 @@ The ignored local report is `real-two-song-smoke.json`; its ignored local manife
 ## Interpretation
 
 These numbers are measured on clean, generated, isolated stems. They should not be compared directly with real mixed recordings, and they do not measure source-separation quality, browser behavior, exact fret/string fingering, or confidence calibration. Later phases should rerun the same synthetic command and, once user-owned labeled tracks are available, report a separate real-data result alongside this baseline.
+
+## Phase 2 comparison
+
+Recorded 2026-12-05 with the Phase 2 code and the same 12 synthetic cases (`--skip-tabs`). The default librosa tracker and chroma/Viterbi decoder were retained. Results match the Phase 0 baseline on the regression metrics:
+
+| Metric | Phase 0 | Phase 2 default | Change |
+| --- | ---: | ---: | ---: |
+| Key-aware chord root accuracy with bass | 97.87% | 97.87% | 0.00 pp |
+| Key-aware root and quality accuracy with bass | 97.81% | 97.81% | 0.00 pp |
+| Beat F-measure | 97.42% | 97.42% | 0.00 pp |
+| Downbeat F-measure | 99.28% | 99.28% | 0.00 pp |
+| Meter accuracy | 100.00% | 100.00% | 0.00 pp |
+| Repeat-voted loop match | 100.00% | 100.00% | 0.00 pp |
+
+The run used librosa for all 12 cases. Beat This! and ONNX Runtime are not installed in this environment, and no neural chord checkpoint or independent calibration labels were supplied. Those optional paths therefore were not measured and were not selected as defaults. The raw benchmark report is `phase2-quick.json`; it omits note/transcription metrics just like the Phase 0 quick run.

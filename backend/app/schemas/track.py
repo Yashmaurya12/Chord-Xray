@@ -26,6 +26,7 @@ class TrackMeta(BaseModel):
     reference_cents: Optional[float] = None
     tuning: str = "standard"
     tuning_hint: Optional[str] = None
+    bass_strings: int = Field(4, ge=4, le=5)
     vocabulary: Optional[Vocabulary] = None
 
 
@@ -34,6 +35,8 @@ class StemUrls(BaseModel):
     guitar: str
     bass: str
     drums: str
+    other: Optional[str] = None
+    piano: Optional[str] = None
 
 
 class ChordEvent(BaseModel):
@@ -45,6 +48,10 @@ class ChordEvent(BaseModel):
         description="6-element list [low_E, A, D, G, B, high_e], -1 for muted",
     )
     confidence: float
+    raw_confidence: Optional[float] = Field(None, ge=0, le=1)
+    calibrated_confidence: Optional[float] = Field(None, ge=0, le=1)
+    verification_residual: Optional[float] = Field(None, ge=0, le=1)
+    low_confidence: Optional[bool] = None
     alternatives: List[str] = Field(default_factory=list)
     bass_note: Optional[str] = None
 

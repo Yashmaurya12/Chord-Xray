@@ -77,7 +77,7 @@ def transcribe_stem(
 
 
 def transcribe_guitar_and_bass(other_mp3: Path, bass_mp3: Path) -> Dict[str, List[Dict]]:
-    """Transcribe lead guitar melody (E2..E6) and bass line (E1..G4)."""
+    """Transcribe guitar and four/five-string bass ranges."""
     guitar_raw = transcribe_stem(
         other_mp3,
         min_midi=38,
@@ -90,7 +90,7 @@ def transcribe_guitar_and_bass(other_mp3: Path, bass_mp3: Path) -> Dict[str, Lis
 
     bass_raw = transcribe_stem(
         bass_mp3,
-        min_midi=28,
+        min_midi=23,
         max_midi=67,
         min_duration_sec=0.1,
         onset_threshold=0.55,

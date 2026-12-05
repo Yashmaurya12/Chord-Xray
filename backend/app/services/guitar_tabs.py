@@ -4,7 +4,7 @@ from functools import lru_cache
 from itertools import product
 
 from app.schemas.track import NoteEvent
-from app.services.fretboard import GUITAR_TUNING, get_candidates, midi_to_pitch_name
+from app.services.fretboard import GUITAR_TUNING, GUITAR_TUNINGS, get_candidates, midi_to_pitch_name
 from app.services.harmony import QUALITIES
 from app.services.arrangement import PITCH_INDEX
 
@@ -51,16 +51,43 @@ def playable_voicing(symbol: str, tuning: tuple[int, ...], hint: tuple[int, ...]
     return best[1] if best else (-1,) * 6
 
 
+def detect_guitar_tuning(notes, override="auto"):
+    if override in GUITAR_TUNINGS:
+        return override
+    low = [note["midi"] for note in notes if note["midi"] < 42]
+    if low.count(38) >= max(3, len(low) // 6) and low.count(38) > low.count(39) * 2:
+        return "drop_d"
+    if low.count(39) >= max(3, len(low) // 6) and low.count(39) > low.count(38) * 2:
+        return "half_step_down"
+    weighted = [note for note in notes if 35 <= note["midi"] <= 67]
+    if len(weighted) < 12:
+        return "standard"
+    scores = {}
+    for name, tuning in GUITAR_TUNINGS.items():
+        opens = set(tuning.values())
+        scores[name] = sum(float(note.get("confidence", note.get("velocity", 1.0)))
+                           for note in weighted if note["midi"] in opens)
+    ranked = sorted(scores.items(), key=lambda item: item[1], reverse=True)
+    if ranked[0][1] >= len(weighted) * .18 and ranked[0][1] - ranked[1][1] >= len(weighted) * .12:
+        return ranked[0][0]
+    return "standard"
+
+
+def detect_bass_strings(notes, configured=0):
+    if configured in (4, 5):
+        return configured
+    lowest = [note["midi"] for note in notes if note["midi"] <= 26]
+    return 5 if len(lowest) >= 3 else 4
+
+
 def infer_tuning(notes):
-    low = [note["midi"] for note in notes if note["midi"] < 40]
-    if low.count(38) >= 4 and 39 not in low:
-        return "Possible Drop D"
-    if low.count(39) >= 4 and 38 not in low:
-        return "Possible half-step down"
-    return None
+    tuning = detect_guitar_tuning(notes)
+    labels = {"half_step_down": "Possible half-step-down tuning",
+              "drop_d": "Possible Drop D tuning", "dadgad": "Possible DADGAD tuning"}
+    return labels.get(tuning)
 
 
-def assign_guitar_tab(notes, chords, prefix="n", tuning=None):
+def assign_guitar_tab(notes, chords, prefix="n", tuning=None, position=None):
     tuning = tuning or GUITAR_TUNING
     sounding = {}
     previous_fret = 0
@@ -82,6 +109,11 @@ def assign_guitar_tab(notes, chords, prefix="n", tuning=None):
         for index in range(cursor, limit):
             note = notes[index]
             options = get_candidates(note["midi"], tuning)
+            if position is not None and position > 0:
+                restricted = [(string, fret) for string, fret in options
+                              if fret == 0 or position <= fret <= position + 4]
+                if restricted:
+                    options = restricted
             expanded = list(beam)
             for cost, used, hand, selection in beam:
                 for string, fret in options:

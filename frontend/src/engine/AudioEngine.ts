@@ -11,7 +11,7 @@ interface StemChannel {
   meterBuffer: Uint8Array<ArrayBuffer>;
 }
 
-const STEM_KEYS: StemKey[] = ["vocals", "guitar", "bass", "drums"];
+const STEM_KEYS: StemKey[] = ["vocals", "guitar", "bass", "drums", "other", "piano"];
 
 /**
  * Multi-stem Web Audio engine with pitch-preserving slowdown (0.5x - 1.0x),
@@ -27,6 +27,8 @@ export class AudioEngine {
     guitar: { gain: 1.0, muted: false, solo: false },
     bass: { gain: 1.0, muted: false, solo: false },
     drums: { gain: 1.0, muted: false, solo: false },
+    other: { gain: 1.0, muted: false, solo: false },
+    piano: { gain: 1.0, muted: false, solo: false },
   };
   private isLoaded = false;
 
@@ -53,8 +55,9 @@ export class AudioEngine {
     const pitchAvailable = await this.ctx.audioWorklet?.addModule("/pitch-shift.js")
       .then(() => true, () => false);
     await Promise.all(
-      STEM_KEYS.map(async (key) => {
+      STEM_KEYS.filter((key) => !!stemUrls[key]).map(async (key) => {
         const rawUrl = stemUrls[key];
+        if (!rawUrl) return;
         const resolvedUrl =
           rawUrl.startsWith("http") || rawUrl.startsWith("blob:") || rawUrl.startsWith("/demos/")
             ? rawUrl
@@ -281,6 +284,8 @@ export class AudioEngine {
       guitar: 0,
       bass: 0,
       drums: 0,
+      other: 0,
+      piano: 0,
     };
 
     for (const key of STEM_KEYS) {
