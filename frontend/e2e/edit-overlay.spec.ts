@@ -13,6 +13,7 @@ import { formatTabRhythm, getTabRhythmPosition } from "../src/lib/tabRhythm";
 import { parseTabTechnique } from "../src/lib/tabTechniques";
 import { nextTabNoteIndex } from "../src/lib/tabKeyboard";
 import { renderChordPro } from "../src/lib/chordProExport";
+import { buildLeadSheetLines, groupLeadSheetChords } from "../src/lib/leadSheet";
 import { addPracticeTime, emptyPracticeProgress, exportPracticeProgress, importPracticeProgress, mergePracticeProgress, recordLoopCompletions, recordPassRating } from "../src/lib/practiceProgress";
 import type { TrackAnalysis } from "../src/types/analysis";
 
@@ -171,6 +172,23 @@ test("ChordPro export places the effective chord timeline over timed lyric words
   expect(text).toContain("[C]Hello [F#m]world");
   expect(text).toContain("[Am]Again");
   expect(renderChordPro("Instrumental", 0, [], chords)).toContain("[C] [F#m] [Am]");
+});
+
+test("print lead sheet aligns chord names to lyric words and groups instrumental chords", () => {
+  const chords = [
+    { start_sec: 0, end_sec: 1, symbol: "C", confidence: 1 },
+    { start_sec: 1, end_sec: 2, symbol: "G", confidence: 1 },
+    { start_sec: 2, end_sec: 3, symbol: "Am", confidence: 1 },
+  ] as never;
+  const lines = buildLeadSheetLines([
+    { time: 0, section: "Verse", text: "Hello world", words: [{ time: 0, text: "Hello " }, { time: 1, text: "world" }] },
+    { time: 2, section: "Verse", text: "Again", words: [{ time: 2, text: "Again" }] },
+  ], chords);
+  expect(lines[0].words).toEqual([
+    { text: "Hello ", chords: ["C"] }, { text: "world", chords: ["G"] },
+  ]);
+  expect(lines[1].words[0]).toEqual({ text: "Again", chords: ["Am"] });
+  expect(groupLeadSheetChords(chords, 2)).toEqual([["C", "G"], ["Am"]]);
 });
 
 test("local mic scoring accepts chord tones and prefers available note targets", () => {

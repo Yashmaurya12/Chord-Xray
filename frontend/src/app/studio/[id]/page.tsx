@@ -1034,7 +1034,7 @@ function StudioSession({ trackId }: { trackId: string }) {
             <PlayAlong key={trackId} trackId={trackId} title={analysis.meta.title}
               duration={analysis.meta.duration_sec} chords={transposedChords} activeIndex={activeIndex}
               time={currentTimeSec} playing={isPlaying} bpm={analysis.meta.bpm * playbackRate}
-              capo={capo} simplify={simplify} onSeek={handleSeek}
+              capo={capo} simplify={simplify} leftHanded={leftHanded} onSeek={handleSeek}
               onViewChange={() => setPracticeChord(null)}
               practice={<PracticeLoop trackId={trackId} chords={soundingChords} bpm={analysis.meta.bpm}
                 meter={analysis.meta.time_signature} beats={analysis.beats} duration={analysis.meta.duration_sec}

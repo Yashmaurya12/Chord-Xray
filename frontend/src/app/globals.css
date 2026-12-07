@@ -156,3 +156,35 @@ html { color-scheme: dark; scrollbar-color: #655b51 #191715; }
 @media (prefers-reduced-motion: reduce) {
   .next-chord-preview { animation: none; }
 }
+
+.print-lead-sheet { display: none; }
+
+@page { size: auto; margin: 14mm; }
+
+@media print {
+  html, body { background: #fff !important; color: #111 !important; }
+  body * { visibility: hidden !important; }
+  .print-lead-sheet, .print-lead-sheet * { visibility: visible !important; }
+  .print-lead-sheet {
+    display: block !important;
+    position: fixed;
+    inset: 0;
+    overflow: visible;
+    padding: 0;
+    background: #fff !important;
+    color: #111 !important;
+    font-family: Arial, sans-serif;
+  }
+  .print-lead-header { margin-bottom: 18px; border-bottom: 1px solid #888; padding-bottom: 8px; }
+  .print-lead-header h1 { margin: 0 0 4px; font-size: 24pt; }
+  .print-lead-header p { margin: 0; font-size: 10pt; }
+  .print-lead-diagrams { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; margin-bottom: 18px; }
+  .print-lead-diagram { break-inside: avoid; text-align: center; font-size: 9pt; }
+  .print-lead-diagram svg { display: block; width: 100%; height: auto; max-height: 1.75in; }
+  .print-lead-line { margin: 0 0 10px; break-inside: avoid; font-size: 12pt; line-height: 1.7; }
+  .print-lead-line h2 { margin: 12px 0 4px; font-size: 11pt; text-transform: uppercase; }
+  .print-lead-words { display: flex; flex-wrap: wrap; white-space: pre-wrap; }
+  .print-lead-word { display: inline-flex; flex-direction: column; margin-right: 2px; }
+  .print-lead-chords { min-height: 1.4em; color: #111; font-size: 9pt; font-weight: 700; }
+  .print-lead-chord-row { margin: 0 0 14px; font-family: monospace; font-size: 13pt; }
+}

@@ -1,12 +1,13 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Download, Music2, Pencil, Play, Square } from "lucide-react";
+import { Download, Music2, Pencil, Play, Printer, Square } from "lucide-react";
 import type { ChordEvent } from "@/types/analysis";
 import { getChord, renderChordSVG } from "@/lib/chordDatabase";
 import { lookupLyrics } from "@/lib/lyricsLookup";
 import { simplifyChord } from "./ChordProgression";
 import { renderChordPro } from "@/lib/chordProExport";
+import { buildLeadSheetLines, groupLeadSheetChords } from "@/lib/leadSheet";
 
 const stamp = "(\\d{1,3}):([0-5]\\d(?:[.:]\\d{1,3})?)";
 
@@ -133,9 +134,9 @@ function StrummingPattern({ pattern, onChange, bpm, chord, capo }: {
   </section>;
 }
 
-export function PlayAlong({ trackId, title, duration, chords, activeIndex, time, playing, bpm, capo, simplify, onSeek, grid, practice, onViewChange }: {
+export function PlayAlong({ trackId, title, duration, chords, activeIndex, time, playing, bpm, capo, simplify, leftHanded = false, onSeek, grid, practice, onViewChange }: {
   trackId: string; title: string; duration: number; chords: ChordEvent[]; activeIndex: number; time: number; playing: boolean;
-  bpm: number; capo: number; simplify: boolean; onSeek: (seconds: number) => void; grid: React.ReactNode; practice: React.ReactNode; onViewChange: () => void;
+  bpm: number; capo: number; simplify: boolean; leftHanded?: boolean; onSeek: (seconds: number) => void; grid: React.ReactNode; practice: React.ReactNode; onViewChange: () => void;
 }) {
   const [lyrics, setLyrics] = useState("");
   const [view, setView] = useState<"lyrics" | "grid" | "practice" | null>(null);
@@ -150,6 +151,8 @@ export function PlayAlong({ trackId, title, duration, chords, activeIndex, time,
   const storageKey = "chord-xray:play-along:" + trackId;
   const lyricSource = lyrics || catalog?.syncedLyrics || "";
   const lines = useMemo(() => parseLyrics(lyricSource), [lyricSource]);
+  const leadSheetLines = useMemo(() => buildLeadSheetLines(lines, chords), [lines, chords]);
+  const chordRows = useMemo(() => groupLeadSheetChords(chords), [chords]);
   const plainLyrics = !lyrics && !lines.length ? catalog?.plainLyrics : null;
   const selectedView = view ?? "practice";
   const currentLine = lines.findLastIndex((line) => line.time <= time);
@@ -223,6 +226,10 @@ export function PlayAlong({ trackId, title, duration, chords, activeIndex, time,
     URL.revokeObjectURL(url);
   }
 
+  function printLeadSheet() {
+    window.print();
+  }
+
   function shown(chord: ChordEvent) { return simplify ? simplifyChord(chord.symbol) : chord.symbol; }
   const current = chords[activeIndex];
   const shapes = new Map<string, ChordEvent>();
@@ -259,6 +266,9 @@ export function PlayAlong({ trackId, title, duration, chords, activeIndex, time,
               </button>
               <button type="button" className="playalong-button" onClick={exportChordProFile}>
                 <Download size={16} /> Export ChordPro
+              </button>
+              <button type="button" className="playalong-button" onClick={printLeadSheet}>
+                <Printer size={16} /> Print / Save PDF
               </button>
             </div>
           </header>
@@ -346,6 +356,38 @@ export function PlayAlong({ trackId, title, duration, chords, activeIndex, time,
         </aside>
       </div>
     )}
+    <section className="print-lead-sheet" aria-label="Printable lead sheet">
+      <header className="print-lead-header">
+        <h1>{title}</h1>
+        <p>{capo ? `Capo ${capo}` : "No capo"} · {Math.round(bpm)} BPM</p>
+      </header>
+      <div className="print-lead-diagrams">
+        {[...new Map(chords.filter((chord) => chord.symbol !== "N.C.").map((chord) => [shown(chord), chord])).values()]
+          .map((chord) => {
+            const symbol = shown(chord);
+            const shapes = getChord(symbol);
+            const shape = shapes.find((item) => item.frets.every((fret, index) => fret === chord.fingering_frets[index])) ?? shapes[0];
+            return shape ? <div className="print-lead-diagram" key={symbol}>
+              <strong>{symbol}</strong>
+              <div dangerouslySetInnerHTML={{ __html: renderChordSVG(shape, {
+                foreground: "#111111", background: "#ffffff", accentColor: "#111111", leftHanded,
+              }) }} />
+            </div> : null;
+          })}
+      </div>
+      <div className="print-lead-lyrics">
+        {leadSheetLines.length ? leadSheetLines.map((line, index) => <div className="print-lead-line" key={index}>
+          {line.section && line.section !== leadSheetLines[index - 1]?.section &&
+            <h2>{line.section}</h2>}
+          <div className="print-lead-words">
+            {line.words.length ? <>{line.words.map((word, wordIndex) => <span className="print-lead-word" key={wordIndex}>
+              <span className="print-lead-chords">{word.chords.join(" ")}</span><span>{word.text}</span>
+            </span>)}<span className="print-lead-chords">{line.trailingChords.join(" ")}</span></>
+              : <><span className="print-lead-chords">{line.trailingChords.join(" ")}</span><span>{line.text}</span></>}
+          </div>
+        </div>) : chordRows.map((row, index) => <p className="print-lead-chord-row" key={index}>{row.join("     ")}</p>)}
+      </div>
+    </section>
     {storageError && <p role="status" className="mt-2 text-sm">This browser could not save your practice settings.</p>}
   </section>;
 }

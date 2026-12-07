@@ -41,6 +41,7 @@ YouTube search and downloading require network access and the backend's `yt-dlp`
 - Use the optional low-volume synthesized chord guide to compare a progression with the original audio.
 - Open **Play Along** for a separate chord grid, lyrics when a matching time-synced lyric source is available, and a strumming pattern preview.
 - Export the current edited chord timeline and timed lyrics as a ChordPro `.cho` file, including the selected capo.
+- Print a lead sheet with chord symbols above timed lyric words and capo-relative chord diagrams; choose **Save as PDF** in the browser print dialog.
 
 ### Listen and view notes
 
