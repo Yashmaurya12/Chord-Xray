@@ -2,12 +2,14 @@
 
 import { useState } from "react";
 import type { NoteEvent } from "@/types/analysis";
+import { formatTabRhythm, getTabRhythmPosition } from "@/lib/tabRhythm";
 
 const OPEN_STRINGS = [64, 59, 55, 50, 45, 40];
 const PITCH_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 
-export function TabEditor({ notes, time, duration, onSave }: {
-  notes: NoteEvent[]; time: number; duration: number; onSave: (source: NoteEvent, note: NoteEvent | null) => void;
+export function TabEditor({ notes, time, duration, beats = [], bars = [], meter = "4/4", onSave }: {
+  notes: NoteEvent[]; time: number; duration: number; beats?: number[]; bars?: number[]; meter?: string;
+  onSave: (source: NoteEvent, note: NoteEvent | null) => void;
 }) {
   const [selected, setSelected] = useState<NoteEvent | null>(null);
   const [message, setMessage] = useState("");
@@ -27,7 +29,10 @@ export function TabEditor({ notes, time, duration, onSave }: {
         setSelected(note);
         setMessage("");
       }}>
-        {note.start_sec.toFixed(2)}s · {note.pitch_name} · {note.string}/{note.fret}
+        <span>{note.start_sec.toFixed(2)}s · {note.pitch_name} · {note.string}/{note.fret}</span>
+        <span className="block text-xs text-[#c7bfb5]" aria-label={`Rhythm: ${formatTabRhythm(getTabRhythmPosition(note.start_sec, note.end_sec, beats, bars, meter))}`}>
+          {formatTabRhythm(getTabRhythmPosition(note.start_sec, note.end_sec, beats, bars, meter))}
+        </span>
         {note.confidence != null && <> · {Math.round(note.confidence * 100)}%</>}
         {note.technique && <> · {note.technique}</>}
       </button></li>)}

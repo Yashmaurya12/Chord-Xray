@@ -9,6 +9,7 @@ import { findHardChordChanges } from "../src/lib/chordTrainer";
 import { simplifyChord } from "../src/components/ChordProgression";
 import { getChord, renderChordSVG } from "../src/lib/chordDatabase";
 import { isChordWithinNextBeat } from "../src/lib/chordPreview";
+import { formatTabRhythm, getTabRhythmPosition } from "../src/lib/tabRhythm";
 import { addPracticeTime, emptyPracticeProgress, exportPracticeProgress, importPracticeProgress, mergePracticeProgress, recordLoopCompletions, recordPassRating } from "../src/lib/practiceProgress";
 import type { TrackAnalysis } from "../src/types/analysis";
 
@@ -121,6 +122,17 @@ test("left-handed chord charts mirror the string order and preview opens one bea
   expect(isChordWithinNextBeat(4, 4.5, 120)).toBe(true);
   expect(isChordWithinNextBeat(4, 4.51, 120)).toBe(false);
   expect(isChordWithinNextBeat(4, 3.9, 120)).toBe(false);
+});
+
+test("tab rhythm display maps note starts and durations onto the beat and bar grid", () => {
+  const beats = [0, .5, 1, 1.5, 2, 2.5, 3, 3.5, 4];
+  const bars = [0, 2, 4];
+  expect(formatTabRhythm(getTabRhythmPosition(.5, 1, beats, bars, "4/4")))
+    .toBe("Bar 1 · Beat 2 · quarter");
+  expect(formatTabRhythm(getTabRhythmPosition(.75, 1, beats, bars, "4/4")))
+    .toBe("Bar 1 · Beat 2 & · eighth");
+  expect(formatTabRhythm(getTabRhythmPosition(2, 3, beats, bars, "4/4")))
+    .toBe("Bar 2 · Beat 1 · half");
 });
 
 test("local mic scoring accepts chord tones and prefers available note targets", () => {

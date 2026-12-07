@@ -1115,7 +1115,8 @@ function StudioSession({ trackId }: { trackId: string }) {
         )}
 
         {analysis && instrument === "guitar" && <TabEditor notes={editedGuitar} time={currentTimeSec}
-          duration={analysis.meta.duration_sec} onSave={(source, note) => {
+          duration={analysis.meta.duration_sec} beats={analysis.beats} bars={analysis.bar_boundaries}
+          meter={analysis.meta.time_signature} onSave={(source, note) => {
             const prefix = (analysis.meta.vocabulary ?? "legacy") + ":" + (rhythm ? "rhythm" : "lead") + ":";
             const base = rhythm ? analysis.notes.guitar_rhythm ?? analysis.notes.guitar : analysis.notes.guitar;
             const original = base.find((item) => item.id === source.id);
