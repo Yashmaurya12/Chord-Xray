@@ -5,6 +5,7 @@ import { recordCleanPracticePass } from "../src/lib/guidedPractice";
 import { SyncClock } from "../src/engine/SyncClock";
 import { estimateTapTempo } from "../src/lib/tapTempo";
 import { chordPitchClasses, estimateMidiPitch, matchesExpectedPitch } from "../src/lib/micScoring";
+import { findHardChordChanges } from "../src/lib/chordTrainer";
 import type { TrackAnalysis } from "../src/types/analysis";
 
 test("append-only undo and redo fold restores the whole edit group", () => {
@@ -106,6 +107,19 @@ test("local mic pitch estimator identifies a clear guitar-range tone", () => {
   const lowE = Float32Array.from({ length: 4096 }, (_, index) =>
     Math.sin(2 * Math.PI * 41.2 * index / sampleRate));
   expect(estimateMidiPitch(lowE, sampleRate)?.midi).toBe(28);
+});
+
+test("chord trainer ranks playable changes and builds a two-bar drill loop", () => {
+  const chords = [
+    { start_sec: 0, end_sec: 1, symbol: "C" },
+    { start_sec: 1, end_sec: 2, symbol: "G" },
+    { start_sec: 2, end_sec: 3, symbol: "C" },
+    { start_sec: 3, end_sec: 4, symbol: "G" },
+  ];
+  const changes = findHardChordChanges(chords as never, 120, "4/4", 8);
+  const repeated = changes.find((change) => change.from === "C" && change.to === "G");
+  expect(repeated).toMatchObject({ occurrences: 2, startSec: 0, endSec: 3, atSec: 1 });
+  expect(repeated?.shapeDistance).toBeGreaterThan(0);
 });
 
 test("edit import rejects a mismatched audio hash", async () => {

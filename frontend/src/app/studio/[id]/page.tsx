@@ -1023,6 +1023,7 @@ function StudioSession({ trackId }: { trackId: string }) {
                 arrangement={analysis.arrangement} boundaries={analysis.arrangement?.change_boundaries ?? analysis.bar_boundaries}
                 transpose={transposeSemitones} capo={capo} time={currentTimeSec} playing={isPlaying}
                 loop={loop} playbackRate={playbackRate} loopPassCounter={loopPassCounter}
+                metronomeEnabled={metronomeEnabled} onToggleMetronome={handleToggleMetronome}
                 onStartGuidedPractice={startGuidedPractice} onPlaybackRate={handleRateChange}
                 detail={detail} onCapo={setCapo} onTranspose={changeTranspose}
                 onPreviewChord={setPracticeChord} onSeek={(time, chord) => { setPracticeChord(chord ?? null); handleSeek(time); }}

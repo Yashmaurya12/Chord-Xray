@@ -7,6 +7,7 @@ import type { LoopRegion } from "@/types/analysis";
 import { getChord, parseChordName, transposeChord } from "@/lib/chordDatabase";
 import { analyzePracticeLoop } from "@/lib/practiceLoop";
 import { recordCleanPracticePass } from "@/lib/guidedPractice";
+import { ChordChangeTrainer } from "@/components/ChordChangeTrainer";
 import { appendEditGroup, foldEffectiveOperations, readTrackEdits, subscribeToEditChanges } from "@/lib/editOverlay";
 import type { EditResolution } from "@/lib/editOverlay";
 import { estimateKey } from "./ChordProgression";
@@ -16,7 +17,8 @@ type Arrangement = NonNullable<TrackAnalysis["arrangement"]>;
 export function PracticeLoop({
   trackId, chords, bpm, meter, beats, duration, arrangement, boundaries = [], transpose,
   capo, time, playing, detail, keyEstimate, chromaKey, chordKey, keySource, editResolutions = [],
-  loop, playbackRate, loopPassCounter, onStartGuidedPractice, onPlaybackRate,
+  loop, playbackRate, loopPassCounter, metronomeEnabled, onToggleMetronome,
+  onStartGuidedPractice, onPlaybackRate,
   onLoop, onCapo, onSeek, onTranspose, onPreviewChord,
 }: {
   trackId: string; chords: ChordEvent[]; bpm: number; meter: string; beats: number[]; duration: number;
@@ -25,6 +27,7 @@ export function PracticeLoop({
   editResolutions?: EditResolution[];
   arrangement?: Arrangement | null; boundaries?: number[]; transpose: number; capo: number;
   loop: LoopRegion; playbackRate: number; loopPassCounter: number;
+  metronomeEnabled: boolean; onToggleMetronome: () => void;
   time: number; playing: boolean; detail: ReactNode;
   onStartGuidedPractice: (startingRate: number) => void; onPlaybackRate: (rate: number) => void;
   onLoop: (start: number, end: number) => void; onCapo: (fret: number) => void;
@@ -267,6 +270,8 @@ export function PracticeLoop({
         <p aria-live="polite" className="text-sm text-[#c7bfb5]">{guidedMessage}</p>
       </div>
     </details>
+    <ChordChangeTrainer chords={chords} bpm={bpm} meter={meter} duration={duration} capo={capo}
+      metronomeEnabled={metronomeEnabled} onToggleMetronome={onToggleMetronome} onLoop={onLoop} />
     <div className="chord-sheet-meta text-sm">
       <span title={keySource ? `Chroma: ${chromaKey ?? "unknown"}; chord-derived: ${chordKey ?? "unknown"}` : undefined}>
         Key <strong>{!transpose ? cached?.key ?? keyEstimate ?? estimateKey(chords) : estimateKey(chords)}</strong>
