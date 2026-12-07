@@ -1,12 +1,17 @@
 import { expect, test } from "@playwright/test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { runInNewContext } from "node:vm";
 import { TransportBar } from "../src/components/TransportBar";
 import { StemMixer } from "../src/components/StemMixer";
 import { editHistoryState, foldEffectiveOperations, importTrackEdits } from "../src/lib/editOverlay";
 import { buildBarReviewCards, repeatReviewForBar, selectedRepeatTargets } from "../src/lib/barReview";
 import { recordCleanPracticePass } from "../src/lib/guidedPractice";
 import { SyncClock } from "../src/engine/SyncClock";
+import { AudioEngine } from "../src/engine/AudioEngine";
+import { isMetronomeDownbeat, secondsPerBeat, shouldResyncStem, shouldScheduleMetronomeClick } from "../src/engine/audioTiming";
 import { estimateTapTempo } from "../src/lib/tapTempo";
 import { chordPitchClasses, estimateMidiPitch, matchesExpectedPitch } from "../src/lib/micScoring";
 import { findHardChordChanges } from "../src/lib/chordTrainer";
@@ -99,6 +104,51 @@ test("sync clock marks an A-B loop wrap for guided pass review", () => {
   clock.play(2);
   audioTime = 2.1;
   expect(clock.tick()).toEqual({ timeSec: 2, looped: true, ended: false });
+});
+
+test("AudioContext time keeps stems, fretboard clock, and scheduled clicks aligned", () => {
+  let audioTime = 0;
+  const clock = new SyncClock();
+  clock.attachContext({ get currentTime() { return audioTime; } } as AudioContext);
+  clock.setDuration(600);
+  clock.setPlaybackRate(.8);
+  clock.play(0);
+  audioTime = 300;
+  const masterTime = clock.getTrackTime();
+  expect(masterTime).toBeCloseTo(240);
+
+  const stemTimes = [masterTime + .025, masterTime + .4, masterTime - .11, masterTime + .05];
+  const corrected = stemTimes.map((time) => shouldResyncStem(time, masterTime) ? masterTime : time);
+  expect(corrected.filter((time, index) => time !== stemTimes[index])).toHaveLength(2);
+  expect(Math.max(...corrected.map((time) => Math.abs(time - masterTime)))).toBeLessThanOrEqual(.06);
+
+  const clicks: number[] = [];
+  const interval = secondsPerBeat(120);
+  let nextClick = .04;
+  for (let audioTime = 0; audioTime <= 2; audioTime += .025) {
+    while (shouldScheduleMetronomeClick(nextClick, audioTime)) {
+      clicks.push(nextClick);
+      nextClick += interval;
+    }
+  }
+  expect(clicks.slice(0, 4)).toEqual([.04, .54, 1.04, 1.54]);
+  expect(isMetronomeDownbeat(0)).toBe(true);
+  expect(isMetronomeDownbeat(1)).toBe(false);
+});
+
+test("AudioWorklet transposition updates every loaded stem and refuses a partial worklet graph", () => {
+  const engine = new AudioEngine();
+  const applied: number[] = [];
+  const makeChannel = () => ({ pitch: { parameters: new Map([["semitones", {
+    setValueAtTime: (value: number) => applied.push(value),
+  }]]) } });
+  const internal = engine as unknown as { ctx: AudioContext | null; channels: Record<string, unknown> };
+  internal.ctx = { currentTime: 7 } as AudioContext;
+  internal.channels = { guitar: makeChannel(), bass: makeChannel() };
+  expect(engine.setTranspose(3)).toBe(true);
+  expect(applied).toEqual([3, 3]);
+  internal.channels = { guitar: makeChannel(), bass: { pitch: undefined } };
+  expect(engine.setTranspose(-2)).toBe(false);
 });
 
 test("tap tempo uses the middle tap spacing and waits for enough taps", () => {
@@ -247,6 +297,56 @@ test("transport and mixer render accessible names, states, and level values", ()
   expect(transport).toContain('aria-label="Show guitar notes" aria-pressed="true"');
   expect(mixer).toContain('role="meter" aria-label="GUITAR level" aria-valuemin="0" aria-valuemax="100" aria-valuenow="65"');
   expect(mixer).toContain('aria-label="GUITAR solo" aria-pressed="false"');
+});
+
+test("offline worker caches analyzed tracks and returns byte ranges for saved stems", async () => {
+  const listeners = new Map<string, (event: any) => void>();
+  const cacheMap = new Map<string, Map<string, Response>>();
+  const keyOf = (request: Request | string) => typeof request === "string" ? request : request.url;
+  const caches = {
+    async open(name: string) {
+      if (!cacheMap.has(name)) cacheMap.set(name, new Map());
+      const values = cacheMap.get(name)!;
+      return {
+        async match(request: Request | string) { return values.get(keyOf(request))?.clone(); },
+        async put(request: Request | string, response: Response) { values.set(keyOf(request), response.clone()); },
+        async keys() { return [...values.keys()].map((url) => new Request(url)); },
+        async delete(request: Request | string) { return values.delete(keyOf(request)); },
+      };
+    },
+    async keys() { return [...cacheMap.keys()]; },
+    async delete(name: string) { return cacheMap.delete(name); },
+  };
+  const self = { location: { origin: "https://studio.example" }, clients: { claim: async () => undefined },
+    addEventListener: (name: string, callback: (event: any) => void) => listeners.set(name, callback),
+    skipWaiting: async () => undefined };
+  let online = true;
+  const workerSource = readFileSync(resolve(process.cwd(), "public", "service-worker.js"), "utf8");
+  runInNewContext(workerSource, { self, caches, Request, Response, Headers, URL, Map, Set, Promise,
+    fetch: async () => online ? new Response("{\"track_id\":\"song-hash\"}") : Promise.reject(new Error("offline")) });
+
+  const send = async (request: Request) => {
+    let pending: Promise<Response> | undefined;
+    const waits: Promise<unknown>[] = [];
+    listeners.get("fetch")!({ request, respondWith: (response: Promise<Response>) => { pending = response; },
+      waitUntil: (promise: Promise<unknown>) => waits.push(promise) });
+    const response = await pending!;
+    await Promise.all(waits);
+    return response;
+  };
+
+  const analysisRequest = new Request("https://api.example/api/tracks/song-hash/analysis");
+  expect(await (await send(analysisRequest)).text()).toContain("song-hash");
+  online = false;
+  expect(await (await send(analysisRequest)).text()).toContain("song-hash");
+
+  const stemUrl = "https://api.example/api/tracks/song-hash/stems/guitar.mp3";
+  const stemCache = await caches.open("chord-xray-pwa-v1-stems");
+  await stemCache.put(stemUrl, new Response("0123456789", { headers: { "Content-Type": "audio/mpeg" } }));
+  const ranged = await send(new Request(stemUrl, { headers: { Range: "bytes=2-5" } }));
+  expect(ranged.status).toBe(206);
+  expect(ranged.headers.get("Content-Range")).toBe("bytes 2-5/10");
+  expect(await ranged.text()).toBe("2345");
 });
 
 test("local mic scoring accepts chord tones and prefers available note targets", () => {

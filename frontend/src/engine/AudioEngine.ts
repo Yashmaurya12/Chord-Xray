@@ -1,5 +1,6 @@
 import { LoopRegion, MixerMap, StemKey, StemUrls } from "@/types/analysis";
 import { SyncClock } from "./SyncClock";
+import { isMetronomeDownbeat, secondsPerBeat, shouldResyncStem, shouldScheduleMetronomeClick } from "./audioTiming";
 
 interface StemChannel {
   key: StemKey;
@@ -202,7 +203,7 @@ export class AudioEngine {
     if (!context || !master || signal.aborted) return false;
     await context.resume();
     if (signal.aborted) return false;
-    const interval = 60 / (bpm * rate);
+    const interval = secondsPerBeat(bpm * rate);
     const start = context.currentTime + 0.02;
     return new Promise((resolve) => {
       const clicks = Array.from({ length: 4 }, (_, index) => {
@@ -268,9 +269,8 @@ export class AudioEngine {
     const context = this.ctx;
     const master = this.masterGain;
     if (!context || !master || context.state === "closed") return;
-    const horizon = context.currentTime + 0.12;
-    while (this.nextMetronomeTime <= horizon) {
-      const accent = this.metronomeBeat === 0;
+    while (shouldScheduleMetronomeClick(this.nextMetronomeTime, context.currentTime)) {
+      const accent = isMetronomeDownbeat(this.metronomeBeat);
       const oscillator = context.createOscillator();
       const gain = context.createGain();
       const clickTime = this.nextMetronomeTime;
@@ -286,7 +286,7 @@ export class AudioEngine {
         this.metronomeOscillators.delete(oscillator);
         oscillator.disconnect(); gain.disconnect();
       };
-      this.nextMetronomeTime += 60 / this.metronomeBpm;
+      this.nextMetronomeTime += secondsPerBeat(this.metronomeBpm);
       this.metronomeBeat = (this.metronomeBeat + 1) % this.metronomeMeter;
     }
   }
@@ -335,7 +335,7 @@ export class AudioEngine {
       // Gentle drift guard against master clock
       for (const key of STEM_KEYS) {
         const ch = this.channels[key];
-        if (ch && !ch.audio.paused && Math.abs(ch.audio.currentTime - timeSec) > 0.06) {
+        if (ch && !ch.audio.paused && shouldResyncStem(ch.audio.currentTime, timeSec)) {
           ch.audio.currentTime = timeSec;
         }
       }

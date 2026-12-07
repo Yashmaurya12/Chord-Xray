@@ -45,6 +45,7 @@ YouTube search and downloading require network access and the backend's `yt-dlp`
 - Export MIDI with the corrected chord progression and edited/transposed guitar notes, plus the song tempo and meter.
 - Export a MusicXML chord-and-lyric lead sheet with bar positions, capo, tempo, and time signature for notation software.
 - Use keyboard focus indicators, screen-reader labels and states for transport/mixer controls, system reduced-motion preferences, and the operating system's high-contrast/forced-color mode.
+- Follow the device's light/dark preference, with larger touch targets for 768–1023px tablet layouts.
 
 ### Listen and view notes
 
@@ -52,6 +53,7 @@ YouTube search and downloading require network access and the backend's `yt-dlp`
 - Slow playback from `0.5x` to `1.0x` with pitch-preserving audio where the browser supports it.
 - Transpose stems and notation together with an AudioWorklet (requires HTTPS or localhost and browser AudioWorklet support).
 - Use the count-in, A–B looping, and studio keyboard shortcuts: `Space` play/pause, `A` set loop start, `B` set loop end, and `L` toggle looping.
+- Install Chord X-Ray as a browser app where supported. Its service worker caches the app shell, analyzed track list/results, static files, and stems for up to 10 recently opened tracks; the offline banner explains that only saved tracks can reopen without a connection.
 - Run the independent metronome while audio is playing or paused, tap in a tempo, and apply a tempo override to an uploaded track's beat grid. The app rebuilds the derived chords and strumming from cached stems without changing the base analysis.
 - Correct a cached song's beat grid in the studio: choose 3/4 or 4/4, select beat 1, and drag bar lines. Saving rebuilds chords, sections, and strumming from the existing separated stems without repeating separation.
 - View guitar or bass notes on a scrolling, high-DPI fretboard synchronized to the Web Audio clock.
