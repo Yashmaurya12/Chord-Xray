@@ -42,6 +42,7 @@ YouTube search and downloading require network access and the backend's `yt-dlp`
 - Open **Play Along** for a separate chord grid, lyrics when a matching time-synced lyric source is available, and a strumming pattern preview.
 - Export the current edited chord timeline and timed lyrics as a ChordPro `.cho` file, including the selected capo.
 - Print a lead sheet with chord symbols above timed lyric words and capo-relative chord diagrams; choose **Save as PDF** in the browser print dialog.
+- Export MIDI with the corrected chord progression and edited/transposed guitar notes, plus the song tempo and meter.
 
 ### Listen and view notes
 

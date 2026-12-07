@@ -8,6 +8,8 @@ import { lookupLyrics } from "@/lib/lyricsLookup";
 import { simplifyChord } from "./ChordProgression";
 import { renderChordPro } from "@/lib/chordProExport";
 import { buildLeadSheetLines, groupLeadSheetChords } from "@/lib/leadSheet";
+import { createMidiFile } from "@/lib/midiExport";
+import type { NoteEvent } from "@/types/analysis";
 
 const stamp = "(\\d{1,3}):([0-5]\\d(?:[.:]\\d{1,3})?)";
 
@@ -134,9 +136,10 @@ function StrummingPattern({ pattern, onChange, bpm, chord, capo }: {
   </section>;
 }
 
-export function PlayAlong({ trackId, title, duration, chords, activeIndex, time, playing, bpm, capo, simplify, leftHanded = false, onSeek, grid, practice, onViewChange }: {
+export function PlayAlong({ trackId, title, duration, chords, midiChords = chords, midiNotes = [], activeIndex, time, playing, bpm, midiBpm = bpm, meter = "4/4", capo, simplify, leftHanded = false, onSeek, grid, practice, onViewChange }: {
   trackId: string; title: string; duration: number; chords: ChordEvent[]; activeIndex: number; time: number; playing: boolean;
-  bpm: number; capo: number; simplify: boolean; leftHanded?: boolean; onSeek: (seconds: number) => void; grid: React.ReactNode; practice: React.ReactNode; onViewChange: () => void;
+  midiChords?: ChordEvent[]; midiNotes?: NoteEvent[];
+  bpm: number; midiBpm?: number; meter?: string; capo: number; simplify: boolean; leftHanded?: boolean; onSeek: (seconds: number) => void; grid: React.ReactNode; practice: React.ReactNode; onViewChange: () => void;
 }) {
   const [lyrics, setLyrics] = useState("");
   const [view, setView] = useState<"lyrics" | "grid" | "practice" | null>(null);
@@ -230,6 +233,16 @@ export function PlayAlong({ trackId, title, duration, chords, activeIndex, time,
     window.print();
   }
 
+  function exportMidiFile() {
+    const file = createMidiFile(title, midiBpm, meter, midiChords, midiNotes);
+    const url = URL.createObjectURL(new Blob([file], { type: "audio/midi" }));
+    const link = window.document.createElement("a");
+    link.href = url;
+    link.download = `${title.replace(/[<>:"/\\|?*\x00-\x1f]/g, "-").trim() || "song"}.mid`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
   function shown(chord: ChordEvent) { return simplify ? simplifyChord(chord.symbol) : chord.symbol; }
   const current = chords[activeIndex];
   const shapes = new Map<string, ChordEvent>();
@@ -269,6 +282,9 @@ export function PlayAlong({ trackId, title, duration, chords, activeIndex, time,
               </button>
               <button type="button" className="playalong-button" onClick={printLeadSheet}>
                 <Printer size={16} /> Print / Save PDF
+              </button>
+              <button type="button" className="playalong-button" onClick={exportMidiFile}>
+                <Download size={16} /> Export MIDI
               </button>
             </div>
           </header>

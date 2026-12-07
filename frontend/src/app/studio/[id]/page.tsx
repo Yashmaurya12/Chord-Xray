@@ -1033,6 +1033,8 @@ function StudioSession({ trackId }: { trackId: string }) {
             }} />}
             <PlayAlong key={trackId} trackId={trackId} title={analysis.meta.title}
               duration={analysis.meta.duration_sec} chords={transposedChords} activeIndex={activeIndex}
+              midiChords={soundingChords} midiNotes={transposedNotes.guitar} midiBpm={analysis.meta.bpm}
+              meter={analysis.meta.time_signature}
               time={currentTimeSec} playing={isPlaying} bpm={analysis.meta.bpm * playbackRate}
               capo={capo} simplify={simplify} leftHanded={leftHanded} onSeek={handleSeek}
               onViewChange={() => setPracticeChord(null)}

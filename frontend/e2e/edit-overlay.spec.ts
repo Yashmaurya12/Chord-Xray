@@ -14,6 +14,7 @@ import { parseTabTechnique } from "../src/lib/tabTechniques";
 import { nextTabNoteIndex } from "../src/lib/tabKeyboard";
 import { renderChordPro } from "../src/lib/chordProExport";
 import { buildLeadSheetLines, groupLeadSheetChords } from "../src/lib/leadSheet";
+import { createMidiFile } from "../src/lib/midiExport";
 import { addPracticeTime, emptyPracticeProgress, exportPracticeProgress, importPracticeProgress, mergePracticeProgress, recordLoopCompletions, recordPassRating } from "../src/lib/practiceProgress";
 import type { TrackAnalysis } from "../src/types/analysis";
 
@@ -189,6 +190,19 @@ test("print lead sheet aligns chord names to lyric words and groups instrumental
   ]);
   expect(lines[1].words[0]).toEqual({ text: "Again", chords: ["Am"] });
   expect(groupLeadSheetChords(chords, 2)).toEqual([["C", "G"], ["Am"]]);
+});
+
+test("MIDI export writes a standard file with meter, chord, and edited note events", () => {
+  const midi = createMidiFile("Demo", 120, "3/4", [
+    { start_sec: 0, end_sec: 1, symbol: "C", confidence: 1 },
+  ] as never, [{ id: "edit-1", start_sec: .5, end_sec: 1, midi: 64, velocity: .8 } as never]);
+  const ascii = String.fromCharCode(...midi);
+  expect(ascii.slice(0, 4)).toBe("MThd");
+  expect(ascii.slice(14, 18)).toBe("MTrk");
+  expect(ascii).toContain(String.fromCharCode(0xff, 0x58, 0x04, 0x03, 0x02, 24, 8));
+  expect(ascii).toContain(String.fromCharCode(0x90, 48, 74));
+  expect(ascii).toContain(String.fromCharCode(0x90, 64, 102));
+  expect(ascii).toContain(String.fromCharCode(0x80, 64, 0));
 });
 
 test("local mic scoring accepts chord tones and prefers available note targets", () => {
