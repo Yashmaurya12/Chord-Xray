@@ -46,6 +46,10 @@ export function parseLyrics(source: string) {
   return lines.sort((a, b) => a.time - b.time);
 }
 
+function collapseAdjacentChordRepeats(chords: ChordEvent[]) {
+  return chords.filter((chord, index) => index === 0 || chords[index - 1].symbol !== chord.symbol);
+}
+
 type Stroke = "D" | "U" | "-";
 const DEFAULT_PATTERN: Stroke[] = ["D", "-", "D", "U", "-", "U", "D", "U"];
 const strokeLabels = { D: "Downstroke", U: "Upstroke", "-": "Rest" } as const;
@@ -137,10 +141,11 @@ function StrummingPattern({ pattern, onChange, bpm, chord, capo }: {
   </section>;
 }
 
-export function PlayAlong({ trackId, title, duration, chords, midiChords = chords, midiNotes = [], barBoundaries = [], activeIndex, time, playing, bpm, midiBpm = bpm, meter = "4/4", capo, simplify, leftHanded = false, onSeek, grid, practice, onViewChange }: {
+export function PlayAlong({ trackId, title, duration, chords, midiChords = chords, midiNotes = [], barBoundaries = [], activeIndex, time, playing, bpm, midiBpm = bpm, meter = "4/4", capo, simplify, leftHanded = false, onSeek, grid, practice, onViewChange, workspaceMode }: {
   trackId: string; title: string; duration: number; chords: ChordEvent[]; activeIndex: number; time: number; playing: boolean;
   midiChords?: ChordEvent[]; midiNotes?: NoteEvent[]; barBoundaries?: number[];
   bpm: number; midiBpm?: number; meter?: string; capo: number; simplify: boolean; leftHanded?: boolean; onSeek: (seconds: number) => void; grid: React.ReactNode; practice: React.ReactNode; onViewChange: () => void;
+  workspaceMode?: "lyrics" | "grid" | "practice";
 }) {
   const [lyrics, setLyrics] = useState("");
   const [view, setView] = useState<"lyrics" | "grid" | "practice" | null>(null);
@@ -158,7 +163,7 @@ export function PlayAlong({ trackId, title, duration, chords, midiChords = chord
   const leadSheetLines = useMemo(() => buildLeadSheetLines(lines, chords), [lines, chords]);
   const chordRows = useMemo(() => groupLeadSheetChords(chords), [chords]);
   const plainLyrics = !lyrics && !lines.length ? catalog?.plainLyrics : null;
-  const selectedView = view ?? "practice";
+  const selectedView = workspaceMode ?? view ?? "practice";
   const currentLine = lines.findLastIndex((line) => line.time <= time);
   const section = lines[currentLine]?.section ?? lines[0]?.section;
   let first = Math.max(0, currentLine);
@@ -177,7 +182,7 @@ export function PlayAlong({ trackId, title, duration, chords, midiChords = chord
       for (let i = chordIndex; i < chords.length && chords[i].start_sec < next; i++) {
         if (chords[i].symbol !== "N.C.") entries.push(chords[i]);
       }
-      return entries;
+      return collapseAdjacentChordRepeats(entries);
     });
   }, [chords, lines]);
 
@@ -271,14 +276,14 @@ export function PlayAlong({ trackId, title, duration, chords, midiChords = chord
   }
 
   return <section aria-label="Song practice">
-    <div className="mb-2 flex flex-wrap items-center gap-2" role="group" aria-label="Practice view">
+    {!workspaceMode && <div className="mb-2 flex flex-wrap items-center gap-2" role="group" aria-label="Practice view">
       <button type="button" className="playalong-button" aria-pressed={selectedView === "lyrics"} onClick={() => { onViewChange(); setView("lyrics"); }}>
         <Music2 size={16} /> Play Along
       </button>
       <button type="button" className="playalong-button" aria-pressed={selectedView === "grid"} onClick={() => { onViewChange(); setView("grid"); }}>Chord Grid</button>
       <button type="button" className="playalong-button" aria-pressed={selectedView === "practice"}
         onClick={() => { onViewChange(); setView("practice"); }}>Progression</button>
-    </div>
+    </div>}
     {selectedView === "grid" ? grid : selectedView === "practice" ? practice : (
       <div className="playalong-layout">
         <section className="studio-panel playalong-sheet">
@@ -347,8 +352,8 @@ export function PlayAlong({ trackId, title, duration, chords, midiChords = chord
                     <div className="flex flex-wrap gap-x-2 gap-y-1">
                       {line.words.map((word, wordIndex) => {
                         const nextWord = line.words[wordIndex + 1]?.time ?? next;
-                        const wordChanges = entries.filter((chord) =>
-                          (wordIndex === 0 || chord.start_sec >= word.time) && chord.start_sec < nextWord);
+                        const wordChanges = collapseAdjacentChordRepeats(entries.filter((chord) =>
+                          (wordIndex === 0 || chord.start_sec >= word.time) && chord.start_sec < nextWord));
                         return <span key={wordIndex} className="inline-flex flex-col items-start justify-end gap-1">
                           <span className="flex flex-wrap gap-1">{wordChanges.map(chip)}</span>
                           <button type="button" className="text-left hover:underline" onClick={() => onSeek(word.time)}>{word.text}</button>

@@ -48,6 +48,7 @@ export function PracticeLoop({
   const [error, setError] = useState("");
   const [original, setOriginal] = useState(false);
   const [compare, setCompare] = useState(false);
+  const [follow, setFollow] = useState(true);
   const [guided, setGuided] = useState(false);
   const [startingRate, setStartingRate] = useState(0.65);
   const [rateStep, setRateStep] = useState(0.05);
@@ -58,6 +59,7 @@ export function PracticeLoop({
   const [progress, setProgress] = useState<TrackPracticeProgress>(() => emptyPracticeProgress(trackId));
   const [progressReady, setProgressReady] = useState(false);
   const context = useRef<AudioContext | null>(null);
+  const timelineRef = useRef<HTMLDivElement | null>(null);
   const lastStroke = useRef("");
   const lastLoopPass = useRef(loopPassCounter);
   const barCount = sequence.length;
@@ -95,6 +97,14 @@ export function PracticeLoop({
   const hasLoopRegion = loop.startSec !== null && loop.endSec !== null && loop.endSec > loop.startSec;
   const progressStart = loop.enabled && hasLoopRegion ? loop.startSec! : validLoop && first !== undefined ? first : null;
   const progressEnd = loop.enabled && hasLoopRegion ? loop.endSec! : validLoop && end !== undefined ? end : null;
+  const activeSongBar = Math.max(0, boundaries.findLastIndex((edge) => edge <= time));
+  const wholeSongBars = Math.max(0, boundaries.length - 1);
+
+  useEffect(() => {
+    if (!follow || !playing || !wholeSongBars) return;
+    timelineRef.current?.querySelector<HTMLElement>(`[data-bar-index="${activeSongBar}"]`)
+      ?.scrollIntoView({ block: "nearest", inline: "center", behavior: "smooth" });
+  }, [follow, playing, activeSongBar, wholeSongBars]);
 
   useEffect(() => {
     setProgress(loadPracticeProgress(trackId));
@@ -250,10 +260,13 @@ export function PracticeLoop({
     <header className="flex flex-wrap items-center justify-between gap-2">
       <div className="flex flex-wrap items-center gap-2">
         <h2 id="practice-loop-title" className="text-2xl font-semibold">Chord progression</h2>
-        {cached && <span className="studio-repeat">Loop ×{cached.repeat_starts.length}</span>}
+        {cached && <span className="studio-repeat" title="Number of matching repeats found for this loop">Loop ×{cached.repeat_starts.length}</span>}
       </div>
-      <button className="playalong-button" type="button" aria-pressed={original}
-        onClick={() => { onPreviewChord(null); setOriginal(!original); }}>{original ? "Original" : "Simplified"}</button>
+      <button className="studio-switch" type="button" role="switch" aria-checked={original}
+        aria-label="Show original chord timeline" title="Switch between section loops and the original chord timeline"
+        onClick={() => { onPreviewChord(null); setOriginal(!original); }}>
+        <span aria-hidden="true" className="studio-switch-track" />{original ? "Original timeline" : "Section loops"}
+      </button>
     </header>
     <details className="rounded-lg border border-[#51483e] bg-[#171513] p-3">
       <summary className="cursor-pointer font-semibold">Guided practice</summary>
@@ -305,13 +318,36 @@ export function PracticeLoop({
     <PracticeProgress trackId={trackId} progress={progress} onImport={setProgress} />
     <ChordChangeTrainer chords={chords} bpm={bpm} meter={meter} duration={duration} capo={capo} leftHanded={leftHanded}
       metronomeEnabled={metronomeEnabled} onToggleMetronome={onToggleMetronome} onLoop={onLoop} />
+    <section className="studio-panel song-timeline" aria-label="Whole-song timeline">
+      <header className="flex flex-wrap items-center justify-between gap-2">
+        <div><h2 className="font-semibold">Song map</h2><p className="text-sm">Select a bar to seek. Colors mark estimated sections.</p></div>
+        <button type="button" role="switch" aria-checked={follow} className="studio-switch"
+          title="Keep the active bar in view while the song plays" onClick={() => setFollow((value) => !value)}>
+          <span aria-hidden="true" className="studio-switch-track" />Follow {follow ? "on" : "off"}
+        </button>
+      </header>
+      {wholeSongBars ? <div className="practice-timeline-track" ref={timelineRef} role="group" aria-label="Song bars">
+        {Array.from({ length: wholeSongBars }, (_, barIndex) => {
+          const sectionIndex = cached?.section_ranges?.findIndex(([start, end]) => barIndex >= start && barIndex < end) ?? -1;
+          const sectionName = sectionIndex >= 0 ? cached?.sections[sectionIndex]?.name : "Unlabeled section";
+          return <button key={barIndex} type="button" data-bar-index={barIndex}
+            data-section={sectionIndex >= 0 ? sectionIndex % 6 : "none"}
+            aria-current={playing && activeSongBar === barIndex ? "true" : undefined}
+            title={`Bar ${barIndex + 1} · ${sectionName ?? "Section"}`}
+            aria-label={`Seek to bar ${barIndex + 1}, ${sectionName ?? "unlabeled section"}`}
+            onClick={() => onSeek(boundaries[barIndex], chords.find((chord) => chord.start_sec >= boundaries[barIndex])?.symbol)}>
+            <span>{barIndex + 1}</span>
+          </button>;
+        })}
+      </div> : <p role="status">Bar positions are not available for this song yet.</p>}
+    </section>
     <div className="chord-sheet-meta text-sm">
       <span title={keySource ? `Chroma: ${chromaKey ?? "unknown"}; chord-derived: ${chordKey ?? "unknown"}` : undefined}>
         Key <strong>{!transpose ? cached?.key ?? keyEstimate ?? estimateKey(chords) : estimateKey(chords)}</strong>
         {keySource && <small className="ml-1 opacity-70">({keySource === "chroma+chords" ? "chroma + chord agreement" : `${keySource}-derived`})</small>}
       </span>
       <span>{bpm.toFixed(1)} BPM</span>
-      <span title={cached?.notes}>Fit <strong>{Math.round((cached?.confidence ?? result.confidence) * 100)}%</strong></span>
+      <span title="Repeat fit estimates how many bars support this loop; it is not chord accuracy.">Fit <strong>{Math.round((cached?.confidence ?? result.confidence) * 100)}%</strong></span>
       {!original && <>
         <label>Capo <select value={capo} onChange={(event) => onCapo(Number(event.target.value))}>
           {Array.from({ length: 8 }, (_, i) => <option key={i} value={i}>{i || "Off"}{i === displayCapo ? " (suggested)" : ""}</option>)}
@@ -342,10 +378,11 @@ export function PracticeLoop({
           return <article key={section.name} className="space-y-3 rounded-xl border border-[#51483e] bg-[#171513] p-4">
             <header className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2"><h3 className="text-lg font-semibold">{section.name}</h3>
-                <span className="studio-repeat">{section.low_confidence ? "Suggested · low confidence" : `Repeat fit ${Math.round(confidence * 100)}%`}</span>
+                <span className="studio-repeat" title="Repeat fit measures loop support, not chord accuracy.">{section.low_confidence ? "Suggested · low confidence" : `Repeat fit ${Math.round(confidence * 100)}%`}</span>
               </div>
               {startSec !== undefined && endSec !== undefined && endSec > startSec &&
-                <button type="button" className="playalong-button" onClick={() => onLoop(startSec, endSec)}>Loop Section</button>}
+                <button type="button" className="playalong-button" title={`Set A–B to this ${length}-bar section and enable looping`}
+                  onClick={() => onLoop(startSec, endSec)}>Loop Section</button>}
             </header>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{section.progression.map((originalChord, bar) => {
               const sectionSignature = section.progression.join("|");

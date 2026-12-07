@@ -35,7 +35,6 @@ export function estimateKey(chords: ChordEvent[]) {
 
 function groupPhrases(chords: ChordEvent[]) {
   const phrases: { start: number; length: number; repeats: number; label: string }[] = [];
-  const seen = new Map<string, string>();
   const signature = (start: number, length: number) => chords.slice(start, start + length)
     .map((chord) => chord.symbol + ":" + Math.round((chord.end_sec - chord.start_sec) * 2)).join("|");
 
@@ -52,9 +51,7 @@ function groupPhrases(chords: ChordEvent[]) {
     let repeats = 1;
     while (start + (repeats + 1) * length <= chords.length &&
       signature(start + repeats * length, length) === pattern) repeats++;
-    const label = repeats > 1 ? "Chorus" :
-      seen.get(pattern) ?? (start === 0 ? "Intro" : start >= chords.length * 0.7 ? "Bridge" : "Verse");
-    seen.set(pattern, label);
+    const label = `Phrase ${phrases.length + 1}`;
     phrases.push({ start, length, repeats, label });
     start += length * repeats;
   }
@@ -138,6 +135,16 @@ export function ChordProgression({
     while (index + 1 < beats.length && beats[index + 1] <= seconds + 0.03) index++;
     return index + 1;
   }
+  function beatWithinBar(seconds: number) {
+    const perBar = Number(meter?.split("/")[0]) || 4;
+    return ((beatNumber(seconds) - 1) % perBar) + 1;
+  }
+  function positionLabel(index: number, chord: ChordEvent) {
+    const previous = chords.slice(0, index).findLastIndex((_, previousIndex) => visible[previousIndex]);
+    const bar = barNumber(chord.start_sec);
+    return previous >= 0 && barNumber(chords[previous].start_sec) === bar
+      ? `Beat ${beatWithinBar(chord.start_sec)}` : `Bar ${bar}`;
+  }
 
   return (
     <section className="studio-panel chord-sheet" aria-labelledby="progression-title">
@@ -146,12 +153,11 @@ export function ChordProgression({
           <h2 id="progression-title" className="text-2xl font-semibold">Chord progression</h2>
           <p className="text-sm text-[#c7bfb5]">Sections and key are estimated.</p>
         </div>
-        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Chord voicing style">
-          <button type="button" className="playalong-button" aria-pressed={!simplify}
-            onClick={() => onSimplify(false)}>Play like the record</button>
-          <button type="button" className="playalong-button" aria-pressed={simplify}
-            onClick={() => onSimplify(true)}>Simplify</button>
-        </div>
+        <button type="button" className="studio-switch" role="switch" aria-checked={simplify}
+          aria-label="Simplified chord names" title="Show simpler playable chord names"
+          onClick={() => onSimplify(!simplify)}>
+          <span aria-hidden="true" className="studio-switch-track" />{simplify ? "Simplified" : "Original"}
+        </button>
       </header>
       <div className="chord-sheet-meta">
         <span title="Estimated sounding key">Key <strong>{key}</strong></span>
@@ -239,10 +245,9 @@ export function ChordProgression({
                 }} className="chord-cell" data-past={activeIndex >= 0 && index < activeIndex}
                   data-uncertain={uncertain} aria-current={index === activeIndex ? "true" : undefined}
                   onClick={() => { onSeek(index); setSelected(uncertain ? index : null); }}
-                  aria-label={symbol + ", bar " + barNumber(chord.start_sec) + (uncertain ? ", low confidence" : "")}>
+                  aria-label={symbol + ", " + positionLabel(index, chord) + (uncertain ? ", low confidence" : "")}>
                   <strong>{symbol}</strong>
-                  <span>Bar {barNumber(chord.start_sec)}</span>
-                  <span aria-hidden="true" className="chord-time">{chord.start_sec.toFixed(2)} s</span>
+                  <span>{positionLabel(index, chord)}</span>
                 </button>
               </li>;
             })}

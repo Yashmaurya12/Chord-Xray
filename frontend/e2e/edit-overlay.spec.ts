@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { runInNewContext } from "node:vm";
 import { TransportBar } from "../src/components/TransportBar";
@@ -84,6 +84,31 @@ test("bar review uses weighted raw confidence and stores only reviewed repeat ti
     { barIndex: 2, startSec: 4, endSec: 6 },
   ]);
   expect(selectedRepeatTargets(repeatContext!, [2])).toEqual([{ barIndex: 2, startSec: 4, endSec: 6 }]);
+});
+
+test("bar review data fits three saved song analyses", () => {
+  const trackIds = [
+    "3269f1360b8d434c6f442aeb62cd0bd1b731169ddc7c460b1220e70132420ae9", // Perfect
+    "1ac1eaa627efd95e5f6bf06eececcaaeb32b1db8b167b99efca774cd9e35ccdd", // You Found Me
+    "3c6f9110ff68a73eec3012c9d9f58047976bc393e8c185fe78d1320e384245f4", // How to Save a Life
+  ];
+  const analyses = trackIds.flatMap((trackId) => {
+    const path = resolve(process.cwd(), "../backend/app/storage/cache", trackId, "analysis.json");
+    return existsSync(path) ? [JSON.parse(readFileSync(path, "utf8")) as TrackAnalysis] : [];
+  });
+  test.skip(analyses.length !== trackIds.length, "The three local cached song analyses are not all present.");
+
+  for (const analysis of analyses) {
+    const cards = buildBarReviewCards(analysis, analysis.chords);
+    expect(cards).toHaveLength(Math.max(0, (analysis.bar_boundaries?.length ?? 0) - 1));
+    expect(cards.every((card) => card.alternatives.length <= 3 && card.confidenceKind !== undefined)).toBe(true);
+    expect(Array.isArray(analysis.arrangement?.sections ?? [])).toBe(true);
+    for (const [start, end] of analysis.arrangement?.section_ranges ?? []) {
+      expect(start).toBeGreaterThanOrEqual(0);
+      expect(end).toBeGreaterThan(start);
+      expect(end).toBeLessThanOrEqual(cards.length);
+    }
+  }
 });
 
 test("guided practice raises speed only after the configured clean-pass count", () => {
@@ -279,10 +304,11 @@ test("MusicXML export places capo, edited chords, and timed words in the matchin
 
 test("transport and mixer render accessible names, states, and level values", () => {
   const transport = renderToStaticMarkup(React.createElement(TransportBar, {
-    isPlaying: false, currentTimeSec: 0, durationSec: 120, bpm: 120, playbackRate: 1,
-    instrument: "guitar", loop: { enabled: false, startSec: null, endSec: null },
+    isPlaying: false, currentTimeSec: 0, durationSec: 120, playbackRate: 1,
+    loop: { enabled: false, startSec: null, endSec: null },
     onTogglePlay: () => undefined, onSeek: () => undefined, onRateChange: () => undefined,
-    onInstrumentChange: () => undefined, onSetLoopA: () => undefined, onSetLoopB: () => undefined,
+    onSetLoopA: () => undefined, onSetLoopB: () => undefined,
+    onLoopStartChange: () => undefined, onLoopEndChange: () => undefined, countIn: false, onCountInChange: () => undefined,
     onToggleLoop: () => undefined, onClearLoop: () => undefined,
   }));
   const mixer = renderToStaticMarkup(React.createElement(StemMixer, {
@@ -294,7 +320,7 @@ test("transport and mixer render accessible names, states, and level values", ()
   }));
   expect(transport).toContain('aria-label="Start playback"');
   expect(transport).toContain('aria-label="Toggle A-B loop" aria-pressed="false"');
-  expect(transport).toContain('aria-label="Show guitar notes" aria-pressed="true"');
+  expect(transport).not.toContain('aria-label="Show guitar notes"');
   expect(mixer).toContain('role="meter" aria-label="GUITAR level" aria-valuemin="0" aria-valuemax="100" aria-valuenow="65"');
   expect(mixer).toContain('aria-label="GUITAR solo" aria-pressed="false"');
 });

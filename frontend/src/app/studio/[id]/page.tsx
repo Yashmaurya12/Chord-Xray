@@ -52,6 +52,14 @@ const INITIAL_MIXER: MixerMap = {
 };
 
 type Correction = Pick<ChordEvent, "symbol" | "start_sec" | "end_sec">;
+type WorkspaceTab = "practice" | "playalong" | "review" | "tools" | "notes";
+const WORKSPACE_TABS: { id: WorkspaceTab; label: string }[] = [
+  { id: "practice", label: "Practice" },
+  { id: "playalong", label: "Play Along" },
+  { id: "review", label: "Review" },
+  { id: "tools", label: "Tools" },
+  { id: "notes", label: "Notes" },
+];
 
 function chordKey(chord: ChordEvent): string {
   return [chord.start_sec, chord.end_sec, chord.symbol].join(":");
@@ -111,12 +119,14 @@ function StudioSession({ trackId }: { trackId: string }) {
   const [corrections, setCorrections] = useState<Record<string, Correction>>({});
   const [tabEdits, setTabEdits] = useState<Record<string, NoteEvent | null>>({});
   const [vocabulary, setVocabulary] = useState("standard");
+  const [chartReference, setChartReference] = useState<string[]>([]);
   const [practiceChord, setPracticeChord] = useState<string | null>(null);
   const [editedIndex, setEditedIndex] = useState<number | null>(null);
   const [rhythm, setRhythm] = useState(false);
   const [snap, setSnap] = useState(true);
   const [countIn, setCountIn] = useState(false);
   const [counting, setCounting] = useState(false);
+  const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>("practice");
   const [practiceMessage, setPracticeMessage] = useState("");
   const [reanalyzing, setReanalyzing] = useState(false);
   const [analysisJob, setAnalysisJob] = useState<string | null>(null);
@@ -216,6 +226,9 @@ function StudioSession({ trackId }: { trackId: string }) {
       setRhythm(saved.rhythm ?? false);
       setSnap(saved.snap ?? true);
       setCountIn(saved.countIn ?? false);
+      const savedWorkspaceTab = WORKSPACE_TABS.some((tab) => tab.id === saved.workspaceTab)
+        ? saved.workspaceTab as WorkspaceTab : "practice";
+      setWorkspaceTab(savedWorkspaceTab);
       setSavedLoops(saved.savedLoops ?? []);
       const previewJob = new URLSearchParams(window.location.search).get("job");
       setAnalysisJob(previewJob || localStorage.getItem(sessionKey + ":analysis-job"));
@@ -240,13 +253,13 @@ function StudioSession({ trackId }: { trackId: string }) {
     try {
       localStorage.setItem(settingsKey, JSON.stringify({
         playbackRate, transposeSemitones, mixer, capo, manualTuning, leftHanded, handPosition,
-        voicings, vocabulary, rhythm, snap, countIn,
+        voicings, vocabulary, rhythm, snap, countIn, workspaceTab,
       }));
     } catch {
       setPracticeMessage("Settings could not be saved in this browser.");
     }
   }, [settingsKey, restored, isReady, playbackRate, transposeSemitones, mixer,
-    capo, manualTuning, leftHanded, handPosition, voicings, vocabulary, rhythm, snap, countIn]);
+    capo, manualTuning, leftHanded, handPosition, voicings, vocabulary, rhythm, snap, countIn, workspaceTab]);
 
   useEffect(() => {
     const engine = engineRef.current;
@@ -742,6 +755,22 @@ function StudioSession({ trackId }: { trackId: string }) {
   const nextChordShape = nextChordPreview ? (getChord(nextChordPreview.symbol).find((shape) =>
     shape.frets.every((fret, index) => fret === nextChordPreview.fingering_frets[index])) ??
     getChord(nextChordPreview.symbol)[0]) : undefined;
+  const currentBarIndex = analysis?.bar_boundaries?.length
+    ? Math.max(0, analysis.bar_boundaries.findLastIndex((edge) => edge <= currentTimeSec)) : 0;
+  const currentBeatIndex = analysis?.beats?.length
+    ? Math.max(0, analysis.beats.findLastIndex((beat) => beat <= currentTimeSec + 0.02)) : 0;
+  const barFirstBeatIndex = analysis?.bar_boundaries?.[currentBarIndex] ?? 0;
+  const beatsInBarBefore = analysis?.beats?.filter((beat) => beat < barFirstBeatIndex - 0.02).length ?? 0;
+  const beatInBar = currentBeatIndex - beatsInBarBefore + 1;
+  const sectionIndex = analysis?.arrangement?.section_ranges?.findIndex(([start, end]) =>
+    currentBarIndex >= start && currentBarIndex < end) ?? -1;
+  const currentSection = sectionIndex >= 0 ? analysis?.arrangement?.sections[sectionIndex]?.name : undefined;
+  const strumSlots = analysis?.arrangement?.strumming.pattern.trim().split(/\s+/) ?? [];
+  const barStartSec = analysis?.bar_boundaries?.[currentBarIndex] ?? 0;
+  const barEndSec = analysis?.bar_boundaries?.[currentBarIndex + 1] ?? barStartSec;
+  const activeStrumSlot = barEndSec > barStartSec
+    ? Math.min(strumSlots.length - 1, Math.floor((currentTimeSec - barStartSec) /
+      (barEndSec - barStartSec) * strumSlots.length)) : -1;
   const editedChord = editedIndex === null ? undefined : correctedChords[editedIndex];
 
   const activeNotes = useMemo(() => {
@@ -750,6 +779,9 @@ function StudioSession({ trackId }: { trackId: string }) {
       (n) => currentTimeSec >= n.start_sec && currentTimeSec <= n.end_sec
     );
   }, [transposedNotes, instrument, currentTimeSec]);
+  const referenceCents = analysis?.meta.reference_cents;
+  const halfStepDownSupported = typeof referenceCents === "number" && referenceCents <= -35 &&
+    analysis?.meta.tuning_hint?.toLowerCase().includes("half-step-down") === true;
 
   const changeTranspose = (value: number) => {
     if (!isReady || !engineRef.current?.setTranspose(value)) {
@@ -813,59 +845,75 @@ function StudioSession({ trackId }: { trackId: string }) {
         </div>
       </header>
 
+      {analysis && <div className="studio-transport-wrap sticky top-0 z-40 w-full border-b border-[#45403a] bg-[#141312]/95 px-3 py-2 backdrop-blur sm:px-5">
+        <div className="mx-auto w-full max-w-7xl">
+          <TransportBar
+            isPlaying={isPlaying} currentTimeSec={currentTimeSec} durationSec={analysis.meta.duration_sec}
+            playbackRate={playbackRate} loop={loop}
+            onTogglePlay={handleTogglePlay} onSeek={handleSeek} onRateChange={handleRateChange}
+            onSetLoopA={handleSetLoopA} onSetLoopB={handleSetLoopB}
+            onLoopStartChange={(time) => {
+              const startSec = snapTime(time);
+              if (loop.endSec === null || startSec < loop.endSec) updateLoop({ ...loop, startSec });
+            }}
+            onLoopEndChange={(time) => {
+              const endSec = snapTime(time);
+              if (loop.startSec === null || endSec > loop.startSec) updateLoop({ ...loop, endSec });
+            }}
+            onToggleLoop={() => updateLoop({ ...loop, enabled: !loop.enabled })}
+            onClearLoop={() => updateLoop({ enabled: false, startSec: null, endSec: null })}
+            positionLabel={`Bar ${currentBarIndex + 1} · beat ${beatInBar}${currentSection ? ` · ${currentSection}` : ""}`}
+            currentChord={currentDiagram?.symbol ?? "No chord"} nextChord={nextChord?.symbol}
+            countIn={countIn} onCountInChange={setCountIn}
+          />
+        </div>
+      </div>}
+      {practiceMessage && <p role="status" className="studio-toast">
+        <span>{practiceMessage}</span>
+        <button type="button" className="ml-3 underline" aria-label="Dismiss message" onClick={() => setPracticeMessage("")}>Dismiss</button>
+      </p>}
+      {!analysis && <div className="mx-auto mt-8 w-full max-w-3xl space-y-3 px-4" role="status" aria-live="polite">
+        <p className="text-sm text-[#968E84]">Loading the cached song analysis…</p>
+        <div className="studio-loading-skeleton w-2/3" /><div className="studio-loading-skeleton w-full" />
+      </div>}
+
       {/* Main Studio Workspace */}
       <div className="max-w-7xl w-full mx-auto min-w-0 px-3 py-4 sm:px-5 flex flex-col gap-4 flex-1">
-        {/* 60fps Scrolling Fretboard Canvas */}
-        <section className="bg-[#1C1A18] border border-[#2E2B27] rounded-sm p-2 flex flex-col gap-2">
-          <div className="flex items-center justify-between px-2 pt-1">
-            <span className="text-[11px] font-semibold tracking-[0.12em] text-[#968E84] uppercase">
-              Scrolling Fretboard ({instrument})
-            </span>
-            <details className="studio-help">
-              <summary aria-label="Keyboard shortcuts" title="Keyboard shortcuts">?</summary>
-              <div className="studio-popover">
-                <p><kbd>Space</kbd> Play / pause</p>
-                <p><kbd>A</kbd> Loop start · <kbd>B</kbd> Loop end</p>
-                <p><kbd>L</kbd> Toggle loop</p>
-              </div>
-            </details>
-          </div>
-          <div className="w-full h-[144px] sm:h-[160px] border border-[#2E2B27] rounded-sm overflow-hidden">
-            <canvas ref={canvasRef} className="w-full h-full block" />
-          </div>
-        </section>
+        <nav hidden={!analysis} className="studio-tab-nav" role="tablist" aria-label="Studio workspace"
+          onKeyDown={(event) => {
+            const index = WORKSPACE_TABS.findIndex((tab) => tab.id === workspaceTab);
+            const delta = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+            const nextIndex = event.key === "Home" ? 0 : event.key === "End" ? WORKSPACE_TABS.length - 1
+              : delta ? (index + delta + WORKSPACE_TABS.length) % WORKSPACE_TABS.length : -1;
+            if (nextIndex >= 0) {
+              event.preventDefault();
+              const nextTab = WORKSPACE_TABS[nextIndex].id;
+              setWorkspaceTab(nextTab);
+              document.getElementById(`studio-tab-${nextTab}`)?.focus();
+            }
+          }}>
+          {WORKSPACE_TABS.map((tab) => <button key={tab.id} id={`studio-tab-${tab.id}`} type="button" role="tab"
+            aria-selected={workspaceTab === tab.id} aria-controls={`studio-panel-${tab.id}`} tabIndex={workspaceTab === tab.id ? 0 : -1}
+            className="studio-tab" onClick={() => setWorkspaceTab(tab.id)}>{tab.label}</button>)}
+        </nav>
 
-        <section className="studio-panel studio-toolbar" aria-label="Playback and practice">
-        <TransportBar
-          isPlaying={isPlaying}
-          currentTimeSec={currentTimeSec}
-          durationSec={analysis?.meta.duration_sec || 0}
-          bpm={analysis?.meta.bpm || 120}
-          playbackRate={playbackRate}
-          instrument={instrument}
-          loop={loop}
-          onTogglePlay={handleTogglePlay}
-          onSeek={handleSeek}
-          onRateChange={handleRateChange}
-          onInstrumentChange={setInstrument}
-          onSetLoopA={handleSetLoopA}
-          onSetLoopB={handleSetLoopB}
-          onToggleLoop={() => updateLoop({ ...loop, enabled: !loop.enabled })}
-          onClearLoop={() => updateLoop({ enabled: false, startSec: null, endSec: null })}
-        />
-
-        <div className="flex flex-wrap items-center gap-2 text-sm">
-          <p className="mr-auto" aria-label="Practice chords">
-            Sounds <strong>{soundingChords[activeIndex]?.symbol ?? "No chord"}</strong>
-            {capo > 0 && activeIndex >= 0 && <> · Play <strong>{activeChord?.symbol}</strong> · Capo {capo}</>}
-            {nextChord && <> · Next <strong>{nextChord.symbol}</strong></>}
-          </p>
-          {nextChordPreview && nextChordShape && <aside key={nextChordPreview.symbol} className="next-chord-preview flex w-24 flex-col items-center rounded border border-[#51483e] p-1"
-            aria-live="polite" aria-label={`Next chord preview ${nextChordPreview.symbol}, within one beat`}>
-            <span className="text-xs">Next · 1 beat</span>
-            <div className="w-full" dangerouslySetInnerHTML={{ __html: renderChordSVG(nextChordShape,
-              { accentColor: "#d9d0c5", leftHanded }) }} />
-          </aside>}
+        <section hidden={workspaceTab !== "tools"} id="studio-panel-tools" role="tabpanel" aria-labelledby="studio-tab-tools"
+          className="studio-panel studio-toolbar space-y-4" aria-label="Studio tools">
+        <fieldset className="flex flex-wrap items-center gap-3 rounded-xl border border-[#45403a] p-3 text-sm">
+          <legend className="px-2 font-semibold">Part and instrument</legend>
+          <div className="flex items-center border border-[#655b51] rounded-md overflow-hidden" role="group" aria-label="Instrument notes">
+            {(["guitar", "bass"] as const).map((mode) => <button key={mode} type="button" className="px-3"
+              aria-pressed={instrument === mode} onClick={() => setInstrument(mode)}>{mode === "guitar" ? "Guitar" : "Bass"}</button>)}
+          </div>
+          {instrument === "guitar" && analysis?.notes.guitar_rhythm && <label className="flex items-center gap-2">Guitar part
+            <select className="min-h-11 rounded bg-[#141312] px-2" value={rhythm ? "rhythm" : "lead"}
+              onChange={(event) => setRhythm(event.target.value === "rhythm")}>
+              <option value="lead">Lead</option><option value="rhythm">Rhythm</option>
+            </select>
+          </label>}
+        </fieldset>
+        <fieldset className="flex flex-wrap items-center gap-3 rounded-xl border border-[#45403a] p-3 text-sm">
+          <legend className="px-2 font-semibold">Tuning and hand position</legend>
           <StudioSwitch checked={leftHanded} onChange={setLeftHanded} title="Mirror chord diagrams for left-handed playing">
             Left-handed diagrams
           </StudioSwitch>
@@ -876,20 +924,45 @@ function StudioSession({ trackId }: { trackId: string }) {
               updateLoop({ startSec: activeChord.start_sec, endSec: activeChord.end_sec, enabled: true });
             }}><Repeat2 size={16} aria-hidden="true" /> Loop chord</button>
           <StudioSwitch checked={snap} onChange={setSnap} title="Snap loop points to beats">Snap to beats</StudioSwitch>
-          <StudioSwitch checked={countIn} onChange={setCountIn} title="Play a count-in before playback">Count in</StudioSwitch>
           {counting && <span role="status">Counting in. Press Play to cancel.</span>}
-          {instrument === "guitar" && analysis?.notes.guitar_rhythm && (
-            <label className="flex items-center gap-2">Guitar part
-              <select className="min-h-11 rounded bg-[#141312] px-2" value={rhythm ? "rhythm" : "lead"}
-                onChange={(e) => setRhythm(e.target.value === "rhythm")}>
-                <option value="lead">Lead</option><option value="rhythm">Rhythm</option>
+          {analysis && <>
+            <label className="flex items-center gap-2">Guitar tuning
+              <select className="ml-2 rounded border border-[#45403A] bg-[#141312] p-2" value={manualTuning}
+                title="Choose the tuning used to map tab notes to strings and frets"
+                onChange={(event) => setManualTuning(event.target.value)}>
+                <option value="auto">Auto ({analysis.meta.tuning ?? "standard"})</option>
+                <option value="standard">Standard E A D G B E</option>
+                <option value="half_step_down">Half-step down</option>
+                <option value="drop_d">Drop D</option>
+                <option value="dadgad">DADGAD</option>
               </select>
             </label>
-          )}
+            <label className="flex items-center gap-2" title="Limit tablature positions to a nearby fretting-hand window">Hand position
+              <select className="ml-2 rounded border border-[#45403A] bg-[#141312] p-2"
+                value={handPosition ?? "auto"}
+                onChange={(event) => setHandPosition(event.target.value === "auto" ? undefined : Number(event.target.value))}>
+                <option value="auto">Auto</option><option value="1">1st position</option><option value="5">5th position</option>
+                <option value="9">9th position</option><option value="12">12th position</option>
+              </select>
+            </label>
+            {referenceCents != null && <span title="Estimated tuning offset within a semitone; small offsets are normal.">
+              Reference pitch: about {Math.abs(Math.round(referenceCents))} cents {referenceCents > 0 ? "sharp" : referenceCents < 0 ? "flat" : "from standard"} (normal).</span>}
+            {halfStepDownSupported && <span className="flex flex-wrap items-center gap-2">
+              Possible half-step-down tuning; check the chart against your instrument.
+              <button type="button" className="underline" onClick={() => setManualTuning("half_step_down")}>Re-map tabs for half-step down</button>
+            </span>}
+            {analysis.meta.tuning_hint && !analysis.meta.tuning_hint.toLowerCase().includes("half-step-down") &&
+              <span>{analysis.meta.tuning_hint}; check the chart against your instrument.</span>}
+            {analysis.meta.bass_strings === 5 && <span>Bass tuning estimate: 5 strings.</span>}
+          </>}
+        </fieldset>
           {trackId !== "demo" && analysis && (
-            <>
-            <label className="flex items-center gap-2">Chord vocabulary
-              <select className="rounded bg-[#141312] p-2" value={vocabulary} onChange={(event) => setVocabulary(event.target.value)}>
+            <details className="studio-analysis-menu basis-full rounded-xl border border-[#45403a] p-3">
+            <summary className="min-h-11 cursor-pointer py-2 font-semibold">Analysis settings</summary>
+            <div className="mt-2 flex flex-wrap items-center gap-3">
+            <label className="flex items-center gap-2" title="Sets the chord decoder choices for the next reanalysis">Chord vocabulary
+              <select className="rounded bg-[#141312] p-2" value={vocabulary} onChange={(event) => setVocabulary(event.target.value)}
+                title="Applies when you run Reanalyze track">
                 <option value="basic">Basic</option><option value="standard">Standard</option><option value="full">Full</option>
               </select>
             </label>
@@ -899,24 +972,9 @@ function StudioSession({ trackId }: { trackId: string }) {
               }}>
               {reanalyzing ? "Analyzing…" : analysis.notes.guitar_rhythm ? "Reanalyze track" : "Analyze rhythm guitar"}
             </button>
-            </>
-          )}
-          {loop.startSec !== null && loop.endSec !== null && analysis && (
-            <div className="flex basis-full flex-wrap gap-3">
-              {(["startSec", "endSec"] as const).map((edge) => (
-                <label key={edge} className="flex min-w-28 flex-1 flex-col gap-1">
-                  {edge === "startSec" ? "Loop start" : "Loop end"} · {loop[edge]!.toFixed(2)} s
-                  <input type="range" min={0} max={analysis.meta.duration_sec} step="0.01"
-                    value={loop[edge]!} className="studio-slider"
-                    onChange={(event) => {
-                      const time = snapTime(Number(event.target.value));
-                      const start = edge === "startSec" ? time : loop.startSec!;
-                      const end = edge === "endSec" ? time : loop.endSec!;
-                      if (start < end) updateLoop({ ...loop, startSec: start, endSec: end });
-                    }} />
-                </label>
-              ))}
+            {reanalyzing && <span role="status" aria-live="polite">Reanalysis is running; the current chart stays available until it finishes.</span>}
             </div>
+            </details>
           )}
           {loop.startSec !== null && loop.endSec !== null && (
             <button type="button" className="min-h-11 rounded border border-[#45403A] px-3"
@@ -948,34 +1006,6 @@ function StudioSession({ trackId }: { trackId: string }) {
               ))}
             </ul>
           )}
-          {analysis && <div className="flex flex-wrap items-center gap-3 text-sm text-[#c7bfb5]">
-            {analysis.meta.reference_cents != null && <span>Reference pitch {analysis.meta.reference_cents > 0 ? "+" : ""}{analysis.meta.reference_cents} cents.</span>}
-            <label>Guitar tuning
-              <select className="ml-2 rounded border border-[#45403A] bg-[#141312] p-2" value={manualTuning}
-                onChange={(event) => setManualTuning(event.target.value)}>
-                <option value="auto">Auto ({analysis.meta.tuning ?? "standard"})</option>
-                <option value="standard">Standard E A D G B E</option>
-                <option value="half_step_down">Half-step down</option>
-                <option value="drop_d">Drop D</option>
-                <option value="dadgad">DADGAD</option>
-              </select>
-            </label>
-            <label>Hand position
-              <select className="ml-2 rounded border border-[#45403A] bg-[#141312] p-2"
-                value={handPosition ?? "auto"}
-                onChange={(event) => setHandPosition(event.target.value === "auto" ? undefined : Number(event.target.value))}>
-                <option value="auto">Auto</option>
-                <option value="1">1st position</option>
-                <option value="5">5th position</option>
-                <option value="9">9th position</option>
-                <option value="12">12th position</option>
-              </select>
-            </label>
-            {analysis.meta.tuning_hint && <span>{analysis.meta.tuning_hint}; check the chart against your instrument.</span>}
-            {analysis.meta.bass_strings === 5 && <span>Bass tuning estimate: 5 strings.</span>}
-          </div>}
-          {practiceMessage && <p role="status" className="basis-full text-[#D4845A]">{practiceMessage}</p>}
-        </div>
         </section>
 
         {analysis && (() => {
@@ -997,125 +1027,171 @@ function StudioSession({ trackId }: { trackId: string }) {
             onCapo={setCapo}
             onTranspose={changeTranspose}
             onSeek={(index) => { setPracticeChord(null); handleSeek(transposedChords[index].start_sec); }}
-            onEdit={setEditedIndex}
+            onEdit={(index) => { setEditedIndex(index); setWorkspaceTab("review"); }}
             onAlternative={(index, symbol) => void applyChordChoice(index, symbol)}
           />);
+          const practice = <PracticeLoop trackId={trackId} chords={soundingChords} bpm={analysis.meta.bpm}
+            meter={analysis.meta.time_signature} beats={analysis.beats} duration={analysis.meta.duration_sec}
+            keyEstimate={analysis.meta.key} chromaKey={analysis.meta.chroma_key}
+            chordKey={analysis.meta.chord_key} keySource={analysis.meta.key_source} editResolutions={editResolutions}
+            arrangement={analysis.arrangement} boundaries={analysis.bar_boundaries}
+            transpose={transposeSemitones} capo={capo} leftHanded={leftHanded} time={currentTimeSec} playing={isPlaying}
+            loop={loop} playbackRate={playbackRate} loopPassCounter={loopPassCounter}
+            metronomeEnabled={metronomeEnabled} onToggleMetronome={handleToggleMetronome}
+            onStartGuidedPractice={startGuidedPractice} onPlaybackRate={handleRateChange}
+            detail={detail} onCapo={setCapo} onTranspose={changeTranspose}
+            onPreviewChord={setPracticeChord} onSeek={(time, chord) => { setPracticeChord(chord ?? null); handleSeek(time); }}
+            onLoop={(startSec, endSec) => {
+              handleSeek(startSec);
+              updateLoop({ startSec, endSec, enabled: true });
+            }} />;
           return <>
-            <RhythmControls trackId={trackId} analysis={analysis} playbackRate={playbackRate}
-              metronomeEnabled={metronomeEnabled} onToggleMetronome={handleToggleMetronome}
-              onApplyTempo={handleTempoOverride} />
-            <MicFeedback key={trackId} analysis={analysis} chords={soundingChords}
-              expectedNotes={transposedNotes.guitar} time={currentTimeSec} playing={isPlaying} />
-            {trackId !== "demo" && <BeatGridEditor trackId={trackId} analysis={analysis}
-              onSaved={(updated, resolutions) => {
-                setAnalysis(updated);
-                setCorrections({});
-                setTabEdits({});
-                setEditResolutions(resolutions as EditResolution[]);
-                void readTrackEdits(trackId).then(setEditDocument);
-              }} />}
-            {trackId !== "demo" && editDocument && <EditHistory document={editDocument} busy={historyBusy}
-              onUndo={(groupId) => void handleHistoryAction("history.undo", groupId)}
-              onRedo={(undoOpId) => void handleHistoryAction("history.redo", undoOpId)} />}
-            {trackId !== "demo" && <BarReview analysis={analysis} displayChords={transposedChords}
-              document={editDocument} resolutions={editResolutions} busy={historyBusy}
-              onSelectAlternative={(index, symbol) => void applyChordChoice(index, symbol)}
-              onApplyRepeats={(index, symbol, context, targets) =>
-                void applyRepeatChordChoice(index, symbol, context, targets)}
-              onRevert={(groupId) => void handleHistoryAction("history.undo", groupId)} />}
-            {trackId !== "demo" && <EditTransfer trackId={trackId} document={editDocument}
-              resolutions={editResolutions} onImported={async (document) => {
-              try {
-                await rebuildFromEdits(document);
-              } catch (error) {
-                setPracticeMessage(error instanceof Error ? error.message : "Imported edits are saved; rebuild failed.");
-              }
-            }} />}
-            <PlayAlong key={trackId} trackId={trackId} title={analysis.meta.title}
-              duration={analysis.meta.duration_sec} chords={transposedChords} activeIndex={activeIndex}
-              midiChords={soundingChords} midiNotes={transposedNotes.guitar} midiBpm={analysis.meta.bpm}
-              meter={analysis.meta.time_signature} barBoundaries={analysis.bar_boundaries}
-              time={currentTimeSec} playing={isPlaying} bpm={analysis.meta.bpm * playbackRate}
-              capo={capo} simplify={simplify} leftHanded={leftHanded} onSeek={handleSeek}
-              onViewChange={() => setPracticeChord(null)}
-              practice={<PracticeLoop trackId={trackId} chords={soundingChords} bpm={analysis.meta.bpm}
-                meter={analysis.meta.time_signature} beats={analysis.beats} duration={analysis.meta.duration_sec}
-                keyEstimate={analysis.meta.key} chromaKey={analysis.meta.chroma_key}
-                chordKey={analysis.meta.chord_key} keySource={analysis.meta.key_source} editResolutions={editResolutions}
-                arrangement={analysis.arrangement} boundaries={analysis.arrangement?.change_boundaries ?? analysis.bar_boundaries}
-                transpose={transposeSemitones} capo={capo} leftHanded={leftHanded} time={currentTimeSec} playing={isPlaying}
-                loop={loop} playbackRate={playbackRate} loopPassCounter={loopPassCounter}
-                metronomeEnabled={metronomeEnabled} onToggleMetronome={handleToggleMetronome}
-                onStartGuidedPractice={startGuidedPractice} onPlaybackRate={handleRateChange}
-                detail={detail} onCapo={setCapo} onTranspose={changeTranspose}
-                onPreviewChord={setPracticeChord} onSeek={(time, chord) => { setPracticeChord(chord ?? null); handleSeek(time); }}
-                onLoop={(startSec, endSec) => {
-                  handleSeek(startSec);
-                  updateLoop({ startSec, endSec, enabled: true });
+            <div id="studio-panel-practice" role="tabpanel" aria-labelledby="studio-tab-practice"
+              hidden={workspaceTab !== "practice"} className="space-y-4">
+              <section className="now-playing-card studio-panel" aria-label="Now playing">
+                <div className="min-w-0">
+                  <p className="eyebrow">Now playing</p>
+                  <h2 className="now-playing-chord">{currentDiagram?.symbol ?? "No chord"}</h2>
+                  {capo > 0 && activeChord && <p>Shape at capo {capo} · Sounds {activeChord.symbol}</p>}
+                  <p className="text-sm">Next: <strong>{nextChord?.symbol ?? "—"}</strong>
+                    {nextChord && <> · {Math.max(0, analysis.beats.filter((beat) => beat > currentTimeSec && beat < nextChord.start_sec).length)} beats to change</>}</p>
+                </div>
+                {currentDiagram && (() => {
+                  const shape = getChord(currentDiagram.symbol).find((candidate) =>
+                    candidate.frets.every((fret, index) => fret === currentDiagram.fingering_frets[index])) ??
+                    getChord(currentDiagram.symbol)[0];
+                  return shape ? <div className="now-playing-diagram" aria-label={`${currentDiagram.symbol} chord diagram`}
+                    dangerouslySetInnerHTML={{ __html: renderChordSVG(shape, { accentColor: "#d9d0c5", leftHanded }) }} /> : null;
+                })()}
+                <div className="now-playing-strum" aria-label="Current strumming beat">
+                  {strumSlots.map((slot, index) => <span key={index} data-active={index === activeStrumSlot}>
+                    <strong>{slot === "D" ? "↓" : slot === "U" ? "↑" : slot === "x" ? "×" : "·"}</strong>
+                    <small>{index % 2 ? "&" : index / 2 + 1}</small>
+                  </span>)}
+                </div>
+              </section>
+              {practice}
+            </div>
+            <div id="studio-panel-playalong" role="tabpanel" aria-labelledby="studio-tab-playalong"
+              hidden={workspaceTab !== "playalong"}>
+              <PlayAlong key={trackId} trackId={trackId} title={analysis.meta.title}
+                duration={analysis.meta.duration_sec} chords={transposedChords} activeIndex={activeIndex}
+                midiChords={soundingChords} midiNotes={transposedNotes.guitar} midiBpm={analysis.meta.bpm}
+                meter={analysis.meta.time_signature} barBoundaries={analysis.bar_boundaries}
+                time={currentTimeSec} playing={isPlaying} bpm={analysis.meta.bpm * playbackRate}
+                capo={capo} simplify={simplify} leftHanded={leftHanded} onSeek={handleSeek}
+                onViewChange={() => setPracticeChord(null)} workspaceMode="lyrics" practice={null} grid={null} />
+            </div>
+            <div id="studio-panel-review" role="tabpanel" aria-labelledby="studio-tab-review"
+              hidden={workspaceTab !== "review"} className="space-y-4">
+              {detail}
+              {editedChord && editedIndex !== null && (
+                <form key={editedIndex + ":" + editedChord.symbol + ":" + editedChord.start_sec}
+                  className="flex flex-wrap items-end gap-2 rounded border border-[#2E2B27] p-3 text-sm"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    const data = new FormData(event.currentTarget);
+                    const raw = String(data.get("symbol")).trim();
+                    const symbol = raw.toUpperCase() === "N.C." ? "N.C." : transposeChord(raw, 0);
+                    const start_sec = Number(data.get("start"));
+                    const end_sec = Number(data.get("end"));
+                    const original = analysis?.chords[editedIndex];
+                    if (!original || !symbol || start_sec >= end_sec) {
+                      setPracticeMessage("Enter a supported chord or N.C. and place the end after the start.");
+                      return;
+                    }
+                    const next = { ...corrections };
+                    const correction = { symbol, start_sec, end_sec };
+                    next[chordKey(original)] = correction;
+                    const groupId = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
+                    const operations: EditOperationInput[] = [];
+                    const before = correctedChords[editedIndex - 1];
+                    const after = correctedChords[editedIndex + 1];
+                    const sourceBefore = analysis?.chords[editedIndex - 1];
+                    const sourceAfter = analysis?.chords[editedIndex + 1];
+                    if (before && sourceBefore && start_sec < before.end_sec) {
+                      const adjacent = { ...before, end_sec: start_sec };
+                      next[chordKey(sourceBefore)] = adjacent;
+                      operations.push(chordEditOperation(sourceBefore, adjacent, groupId));
+                    }
+                    if (after && sourceAfter && end_sec > after.start_sec) {
+                      const adjacent = { ...after, start_sec: end_sec };
+                      next[chordKey(sourceAfter)] = adjacent;
+                      operations.push(chordEditOperation(sourceAfter, adjacent, groupId));
+                    }
+                    operations.push(chordEditOperation(original, correction, groupId));
+                    setCorrections(next);
+                    void saveEditGroup(operations);
+                    setPracticeMessage("");
+                    setEditedIndex(null);
+                  }}>
+                  <label>Original key chord <input name="symbol" required className="w-24 rounded bg-[#1C1A18] p-2" autoFocus
+                    defaultValue={editedChord.symbol} /></label>
+                  <label>Start (s) <input name="start" type="number" required step="any" min={correctedChords[editedIndex - 1] ? correctedChords[editedIndex - 1].start_sec + 0.01 : 0}
+                    max={editedChord.end_sec} defaultValue={editedChord.start_sec} className="w-24 rounded bg-[#1C1A18] p-2" /></label>
+                  <label>End (s) <input name="end" type="number" required step="any" min={editedChord.start_sec}
+                    max={correctedChords[editedIndex + 1] ? correctedChords[editedIndex + 1].end_sec - 0.01 : analysis?.meta.duration_sec}
+                    defaultValue={editedChord.end_sec} className="w-24 rounded bg-[#1C1A18] p-2" /></label>
+                  <button className="min-h-11 rounded border border-[#45403A] px-3">Save chord</button>
+                  <button type="button" className="min-h-11 px-3" onClick={() => setEditedIndex(null)}>Close</button>
+                </form>
+              )}
+              {trackId !== "demo" && <BarReview analysis={analysis} displayChords={transposedChords}
+                document={editDocument} resolutions={editResolutions} chartReference={chartReference} busy={historyBusy}
+                onSelectAlternative={(index, symbol) => void applyChordChoice(index, symbol)}
+                onApplyRepeats={(index, symbol, context, targets) =>
+                  void applyRepeatChordChoice(index, symbol, context, targets)}
+                onRevert={(groupId) => void handleHistoryAction("history.undo", groupId)} />}
+              {trackId !== "demo" && editDocument && <EditHistory document={editDocument} busy={historyBusy}
+                onUndo={(groupId) => void handleHistoryAction("history.undo", groupId)}
+                onRedo={(undoOpId) => void handleHistoryAction("history.redo", undoOpId)} />}
+              {trackId !== "demo" && <EditTransfer trackId={trackId} document={editDocument}
+                resolutions={editResolutions} onImported={async (document) => {
+                  try { await rebuildFromEdits(document); }
+                  catch (error) { setPracticeMessage(error instanceof Error ? error.message : "Imported edits are saved; rebuild failed."); }
                 }} />}
-              grid={detail} />
+              <ChartCheck key={trackId} title={analysis.meta.title} chords={analysis.chords} onSeek={handleSeek}
+                onReferenceChange={(symbols) => setChartReference(symbols.map((symbol) =>
+                  transposeChord(symbol, transposeSemitones - capo) ?? symbol))}
+                onUseChartChord={(index, symbol) => {
+                  const displayed = transposeChord(symbol, transposeSemitones - capo);
+                  if (displayed) void applyChordChoice(index, displayed);
+                }} />
+            </div>
+            <div hidden={workspaceTab !== "tools"} className="space-y-4">
+              <RhythmControls trackId={trackId} analysis={analysis} playbackRate={playbackRate}
+                metronomeEnabled={metronomeEnabled} onToggleMetronome={handleToggleMetronome}
+                onApplyTempo={handleTempoOverride} />
+              <MicFeedback key={trackId} analysis={analysis} chords={soundingChords}
+                expectedNotes={transposedNotes.guitar} time={currentTimeSec} playing={isPlaying} />
+              {trackId !== "demo" && <BeatGridEditor trackId={trackId} analysis={analysis}
+                onSaved={(updated, resolutions) => {
+                  setAnalysis(updated); setCorrections({}); setTabEdits({});
+                  setEditResolutions(resolutions as EditResolution[]); void readTrackEdits(trackId).then(setEditDocument);
+                }} />}
+            </div>
           </>;
         })()}
 
-        {analysis && <ChartCheck key={trackId} title={analysis.meta.title} chords={analysis.chords} onSeek={handleSeek} />}
-
+        <div id="studio-panel-notes" role="tabpanel" aria-labelledby="studio-tab-notes"
+          hidden={workspaceTab !== "notes"} className="space-y-4">
+        <section className="bg-[#1C1A18] border border-[#2E2B27] rounded-sm p-2 flex flex-col gap-2">
+          <div className="flex items-center justify-between px-2 pt-1">
+            <span className="text-sm font-semibold tracking-wide">Scrolling fretboard · {instrument}</span>
+            <details className="studio-help">
+              <summary aria-label="Keyboard shortcuts" title="Keyboard shortcuts">?</summary>
+              <div className="studio-popover"><p><kbd>Space</kbd> Play / pause</p>
+                <p><kbd>A</kbd> Loop start · <kbd>B</kbd> Loop end</p><p><kbd>L</kbd> Toggle loop</p></div>
+            </details>
+          </div>
+          <div className="w-full h-[144px] sm:h-[160px] border border-[#2E2B27] rounded-sm overflow-hidden">
+            <canvas ref={canvasRef} className="w-full h-full block" />
+          </div>
+        </section>
         <NeckVisualizer instrument={instrument} activeChord={currentDiagram} capo={capo} leftHanded={leftHanded}
           activeNotes={activeNotes}
           onVoicing={(symbol, shapeCode) => setVoicings((prior) => ({ ...prior, [symbol]: shapeCode }))}
-          onEdit={activeIndex < 0 ? undefined : () => setEditedIndex(activeIndex)} />
-
-        {editedChord && editedIndex !== null && (
-          <form key={editedIndex + ":" + editedChord.symbol + ":" + editedChord.start_sec}
-            className="flex flex-wrap items-end gap-2 rounded border border-[#2E2B27] p-3 text-sm"
-            onSubmit={(event) => {
-              event.preventDefault();
-              const data = new FormData(event.currentTarget);
-              const raw = String(data.get("symbol")).trim();
-              const symbol = raw.toUpperCase() === "N.C." ? "N.C." : transposeChord(raw, 0);
-              const start_sec = Number(data.get("start"));
-              const end_sec = Number(data.get("end"));
-              const original = analysis?.chords[editedIndex];
-              if (!original || !symbol || start_sec >= end_sec) {
-                setPracticeMessage("Enter a supported chord or N.C. and place the end after the start.");
-                return;
-              }
-              const next = { ...corrections };
-              const correction = { symbol, start_sec, end_sec };
-              next[chordKey(original)] = correction;
-              const groupId = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
-              const operations: EditOperationInput[] = [];
-                const before = correctedChords[editedIndex - 1];
-                const after = correctedChords[editedIndex + 1];
-                const sourceBefore = analysis?.chords[editedIndex - 1];
-                const sourceAfter = analysis?.chords[editedIndex + 1];
-                if (before && sourceBefore && start_sec < before.end_sec) {
-                  const adjacent = { ...before, end_sec: start_sec };
-                  next[chordKey(sourceBefore)] = adjacent;
-                  operations.push(chordEditOperation(sourceBefore, adjacent, groupId));
-                }
-                if (after && sourceAfter && end_sec > after.start_sec) {
-                  const adjacent = { ...after, start_sec: end_sec };
-                  next[chordKey(sourceAfter)] = adjacent;
-                  operations.push(chordEditOperation(sourceAfter, adjacent, groupId));
-                }
-              operations.push(chordEditOperation(original, correction, groupId));
-              setCorrections(next);
-              void saveEditGroup(operations);
-              setPracticeMessage("");
-              setEditedIndex(null);
-            }}>
-            <label>Original key chord <input name="symbol" required className="w-24 rounded bg-[#1C1A18] p-2" autoFocus
-              defaultValue={editedChord.symbol} /></label>
-            <label>Start (s) <input name="start" type="number" required step="any" min={correctedChords[editedIndex - 1] ? correctedChords[editedIndex - 1].start_sec + 0.01 : 0}
-              max={editedChord.end_sec} defaultValue={editedChord.start_sec} className="w-24 rounded bg-[#1C1A18] p-2" /></label>
-            <label>End (s) <input name="end" type="number" required step="any" min={editedChord.start_sec}
-              max={correctedChords[editedIndex + 1] ? correctedChords[editedIndex + 1].end_sec - 0.01 : analysis?.meta.duration_sec}
-              defaultValue={editedChord.end_sec} className="w-24 rounded bg-[#1C1A18] p-2" /></label>
-            <button className="min-h-11 rounded border border-[#45403A] px-3">Save chord</button>
-            <button type="button" className="min-h-11 px-3" onClick={() => setEditedIndex(null)}>Close</button>
-          </form>
-        )}
-
+          onEdit={activeIndex < 0 ? undefined : () => { setEditedIndex(activeIndex); setWorkspaceTab("review"); }} />
         {analysis && instrument === "guitar" && <TabEditor notes={editedGuitar} time={currentTimeSec}
           duration={analysis.meta.duration_sec} beats={analysis.beats} bars={analysis.bar_boundaries}
           meter={analysis.meta.time_signature} onSave={(source, note) => {
@@ -1142,6 +1218,7 @@ function StudioSession({ trackId }: { trackId: string }) {
             availableStems={analysis ? (Object.keys(analysis.stems) as StemKey[]).filter((key) => !!analysis.stems[key]) : ["vocals", "guitar", "bass", "drums"]}
             mixer={mixer} levels={levels} onChange={handleMixerChange} />
         </details>
+        </div>
       </div>
     </main>
   );

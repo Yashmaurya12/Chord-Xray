@@ -2,24 +2,28 @@
 
 import React from "react";
 import { Pause, Play, RotateCcw, Repeat } from "lucide-react";
-import { InstrumentMode, LoopRegion } from "@/types/analysis";
+import { LoopRegion } from "@/types/analysis";
 
 interface TransportBarProps {
   isPlaying: boolean;
   currentTimeSec: number;
   durationSec: number;
-  bpm: number;
   playbackRate: number;
-  instrument: InstrumentMode;
   loop: LoopRegion;
   onTogglePlay: () => void;
   onSeek: (sec: number) => void;
   onRateChange: (rate: number) => void;
-  onInstrumentChange: (mode: InstrumentMode) => void;
   onSetLoopA: () => void;
   onSetLoopB: () => void;
+  onLoopStartChange: (sec: number) => void;
+  onLoopEndChange: (sec: number) => void;
   onToggleLoop: () => void;
   onClearLoop: () => void;
+  positionLabel?: string;
+  currentChord?: string;
+  nextChord?: string;
+  countIn: boolean;
+  onCountInChange: (enabled: boolean) => void;
 }
 
 function formatTime(sec: number): string {
@@ -33,30 +37,32 @@ export function TransportBar({
   isPlaying,
   currentTimeSec,
   durationSec,
-  bpm,
   playbackRate,
-  instrument,
   loop,
   onTogglePlay,
   onSeek,
   onRateChange,
-  onInstrumentChange,
   onSetLoopA,
   onSetLoopB,
+  onLoopStartChange,
+  onLoopEndChange,
   onToggleLoop,
   onClearLoop,
+  positionLabel,
+  currentChord,
+  nextChord,
+  countIn,
+  onCountInChange,
 }: TransportBarProps) {
-  const effectiveBpm = (bpm * playbackRate).toFixed(1);
-
   return (
-    <div className="bg-[#1C1A18] border border-[#2E2B27] rounded-sm p-3 flex flex-col gap-3">
+    <div className="studio-transport bg-[#1C1A18] border border-[#2E2B27] rounded-sm p-3 flex flex-col gap-3">
       {/* Scrubber with A-B Loop Highlight */}
       <div className="relative flex items-center gap-3">
         <span className="font-mono-tabular text-xs text-[#EAE5DC] w-16">
           {formatTime(currentTimeSec)}
         </span>
 
-        <div className="relative flex-1 flex items-center">
+        <div className="relative flex-1 flex min-w-0 items-center">
           {loop.startSec !== null && loop.endSec !== null && durationSec > 0 && (
             <div
               className="absolute h-2 pointer-events-none rounded-xs"
@@ -79,6 +85,12 @@ export function TransportBar({
             aria-label="Track timeline"
             className="studio-slider w-full relative z-10"
           />
+          {loop.startSec !== null && durationSec > 0 && <input type="range" min={0} max={durationSec} step={0.01}
+            value={Math.min(durationSec, loop.startSec)} aria-label="Loop start handle" title="Drag loop start"
+            className="loop-handle loop-handle-start" onChange={(event) => onLoopStartChange(Number(event.target.value))} />}
+          {loop.endSec !== null && durationSec > 0 && <input type="range" min={0} max={durationSec} step={0.01}
+            value={Math.min(durationSec, loop.endSec)} aria-label="Loop end handle" title="Drag loop end"
+            className="loop-handle loop-handle-end" onChange={(event) => onLoopEndChange(Number(event.target.value))} />}
         </div>
 
         <span className="font-mono-tabular text-xs text-[#968E84] w-16 text-right">
@@ -88,7 +100,7 @@ export function TransportBar({
 
       {/* Controls Row */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        {/* Left: Play/Pause, Rewind, BPM */}
+        {/* Play, restart, speed, and loop controls */}
         <div className="flex items-center gap-2">
           <button
             type="button"
@@ -110,13 +122,9 @@ export function TransportBar({
             <RotateCcw className="w-3.5 h-3.5" />
           </button>
 
-          <div className="ml-2 px-2.5 py-1 bg-[#141312] border border-[#2E2B27] rounded-sm flex items-center gap-2">
-            <span className="text-[10px] tracking-wider text-[#968E84] uppercase">BPM</span>
-            <span className="font-mono-tabular text-xs font-semibold text-[#EAE5DC]">
-              {effectiveBpm}
-            </span>
-          </div>
         </div>
+
+        <StudioSwitch checked={countIn} onChange={onCountInChange} title="Play a count-in before playback">Count in</StudioSwitch>
 
         {/* Center: Pitch-Preserving Speed (0.5x - 1.0x) */}
         <div className="flex items-center gap-2 bg-[#141312] border border-[#2E2B27] rounded-sm px-3 py-1">
@@ -187,34 +195,24 @@ export function TransportBar({
             )}
           </div>
 
-          <div className="flex items-center border border-[#2E2B27] rounded-sm overflow-hidden">
-            <button
-              type="button"
-              onClick={() => onInstrumentChange("guitar")}
-              aria-label="Show guitar notes" aria-pressed={instrument === "guitar"}
-              className={`px-2.5 py-1 text-[11px] font-semibold tracking-wider cursor-pointer ${
-                instrument === "guitar"
-                  ? "bg-[#EAE5DC] text-[#141312]"
-                  : "bg-[#141312] text-[#968E84] hover:text-[#EAE5DC]"
-              }`}
-            >
-              GUITAR
-            </button>
-            <button
-              type="button"
-              onClick={() => onInstrumentChange("bass")}
-              aria-label="Show bass notes" aria-pressed={instrument === "bass"}
-              className={`px-2.5 py-1 text-[11px] font-semibold tracking-wider cursor-pointer ${
-                instrument === "bass"
-                  ? "bg-[#EAE5DC] text-[#141312]"
-                  : "bg-[#141312] text-[#968E84] hover:text-[#EAE5DC]"
-              }`}
-            >
-              BASS
-            </button>
-          </div>
         </div>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-[#45403a] pt-2 text-sm">
+        <span aria-live="off">{positionLabel ?? "Track position"}</span>
+        <span className="flex flex-wrap gap-x-3" aria-live="polite">
+          <span>Now <strong>{currentChord ?? "—"}</strong></span>
+          <span>Next <strong>{nextChord ?? "—"}</strong></span>
+        </span>
       </div>
     </div>
   );
+}
+
+function StudioSwitch({ checked, onChange, title, children }: {
+  checked: boolean; onChange: (value: boolean) => void; title: string; children: React.ReactNode;
+}) {
+  return <button type="button" role="switch" aria-checked={checked} title={title}
+    className="studio-switch text-sm" onClick={() => onChange(!checked)}>
+    <span aria-hidden="true" className="studio-switch-track" />{children}
+  </button>;
 }
