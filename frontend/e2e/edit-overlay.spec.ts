@@ -12,6 +12,7 @@ import { isChordWithinNextBeat } from "../src/lib/chordPreview";
 import { formatTabRhythm, getTabRhythmPosition } from "../src/lib/tabRhythm";
 import { parseTabTechnique } from "../src/lib/tabTechniques";
 import { nextTabNoteIndex } from "../src/lib/tabKeyboard";
+import { renderChordPro } from "../src/lib/chordProExport";
 import { addPracticeTime, emptyPracticeProgress, exportPracticeProgress, importPracticeProgress, mergePracticeProgress, recordLoopCompletions, recordPassRating } from "../src/lib/practiceProgress";
 import type { TrackAnalysis } from "../src/types/analysis";
 
@@ -154,6 +155,22 @@ test("tab note keyboard navigation stays within the nearby note list", () => {
   expect(nextTabNoteIndex(0, "End", 3)).toBe(2);
   expect(nextTabNoteIndex(2, "Home", 3)).toBe(0);
   expect(nextTabNoteIndex(0, "Escape", 3)).toBeNull();
+});
+
+test("ChordPro export places the effective chord timeline over timed lyric words", () => {
+  const chords = [
+    { start_sec: 0, end_sec: 1, symbol: "C", confidence: 1 },
+    { start_sec: 1, end_sec: 2, symbol: "F#m", confidence: 1 },
+    { start_sec: 2, end_sec: 3, symbol: "Am", confidence: 1 },
+  ] as never;
+  const text = renderChordPro("A Song", 2, [
+    { time: 0, section: "Verse", text: "Hello world", words: [{ time: 0, text: "Hello " }, { time: 1, text: "world" }] },
+    { time: 2, section: "Verse", text: "Again", words: [{ time: 2, text: "Again" }] },
+  ], chords);
+  expect(text).toContain("{title: A Song}\n{capo: 2}");
+  expect(text).toContain("[C]Hello [F#m]world");
+  expect(text).toContain("[Am]Again");
+  expect(renderChordPro("Instrumental", 0, [], chords)).toContain("[C] [F#m] [Am]");
 });
 
 test("local mic scoring accepts chord tones and prefers available note targets", () => {

@@ -1,11 +1,12 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Music2, Pencil, Play, Square } from "lucide-react";
+import { Download, Music2, Pencil, Play, Square } from "lucide-react";
 import type { ChordEvent } from "@/types/analysis";
 import { getChord, renderChordSVG } from "@/lib/chordDatabase";
 import { lookupLyrics } from "@/lib/lyricsLookup";
 import { simplifyChord } from "./ChordProgression";
+import { renderChordPro } from "@/lib/chordProExport";
 
 const stamp = "(\\d{1,3}):([0-5]\\d(?:[.:]\\d{1,3})?)";
 
@@ -212,6 +213,16 @@ export function PlayAlong({ trackId, title, duration, chords, activeIndex, time,
     catch { setStorageError(true); }
   }
 
+  function exportChordProFile() {
+    const content = renderChordPro(title, capo, lines, chords);
+    const url = URL.createObjectURL(new Blob([content], { type: "text/plain;charset=utf-8" }));
+    const link = window.document.createElement("a");
+    link.href = url;
+    link.download = `${title.replace(/[<>:"/\\|?*\x00-\x1f]/g, "-").trim() || "song"}.cho`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
   function shown(chord: ChordEvent) { return simplify ? simplifyChord(chord.symbol) : chord.symbol; }
   const current = chords[activeIndex];
   const shapes = new Map<string, ChordEvent>();
@@ -242,9 +253,14 @@ export function PlayAlong({ trackId, title, duration, chords, activeIndex, time,
         <section className="studio-panel playalong-sheet">
           <header className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-2xl font-semibold">Lyrics & chords</h2>
-            <button type="button" className="playalong-button" onClick={() => { setDraft(lyricSource); setInvalid(false); }}>
-              <Pencil size={16} /> {lyricSource ? "Edit lyrics" : "Add timed lyrics"}
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className="playalong-button" onClick={() => { setDraft(lyricSource); setInvalid(false); }}>
+                <Pencil size={16} /> {lyricSource ? "Edit lyrics" : "Add timed lyrics"}
+              </button>
+              <button type="button" className="playalong-button" onClick={exportChordProFile}>
+                <Download size={16} /> Export ChordPro
+              </button>
+            </div>
           </header>
           {!lyrics && catalog && <p className="mt-2 text-sm text-[#c7bfb5]">
             {catalog.trackName} · {catalog.artistName} · <a className="underline" href="https://lrclib.net/" target="_blank" rel="noreferrer">LRCLIB</a>

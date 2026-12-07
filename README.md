@@ -40,6 +40,7 @@ YouTube search and downloading require network access and the backend's `yt-dlp`
 - View a detected strumming pattern on an eighth-note count: `1 & 2 & 3 & 4 &` in 4/4 or `1 & 2 & 3 &` in 3/4. The slots show downstroke (`D`/`↓`), upstroke (`U`/`↑`), muted/percussive transient (`x`/`×`), or rest (`-`). When evidence is inconclusive, the studio uses a canonical suggested pattern.
 - Use the optional low-volume synthesized chord guide to compare a progression with the original audio.
 - Open **Play Along** for a separate chord grid, lyrics when a matching time-synced lyric source is available, and a strumming pattern preview.
+- Export the current edited chord timeline and timed lyrics as a ChordPro `.cho` file, including the selected capo.
 
 ### Listen and view notes
 
