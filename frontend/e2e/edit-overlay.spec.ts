@@ -4,6 +4,7 @@ import { buildBarReviewCards, repeatReviewForBar, selectedRepeatTargets } from "
 import { recordCleanPracticePass } from "../src/lib/guidedPractice";
 import { SyncClock } from "../src/engine/SyncClock";
 import { estimateTapTempo } from "../src/lib/tapTempo";
+import { chordPitchClasses, estimateMidiPitch, matchesExpectedPitch } from "../src/lib/micScoring";
 import type { TrackAnalysis } from "../src/types/analysis";
 
 test("append-only undo and redo fold restores the whole edit group", () => {
@@ -87,6 +88,24 @@ test("sync clock marks an A-B loop wrap for guided pass review", () => {
 test("tap tempo uses the middle tap spacing and waits for enough taps", () => {
   expect(estimateTapTempo([0, 500])).toBeNull();
   expect(estimateTapTempo([0, 500, 1000, 1900, 2400])).toBe(120);
+});
+
+test("local mic scoring accepts chord tones and prefers available note targets", () => {
+  expect(chordPitchClasses("C")).toEqual([0, 4, 7]);
+  expect(matchesExpectedPitch(64, "C")).toBe(true);
+  expect(matchesExpectedPitch(66, "C")).toBe(false);
+  expect(matchesExpectedPitch(67, "C", [64, 67])).toBe(true);
+  expect(matchesExpectedPitch(69, "C", [64, 67])).toBe(false);
+});
+
+test("local mic pitch estimator identifies a clear guitar-range tone", () => {
+  const sampleRate = 48000;
+  const samples = Float32Array.from({ length: 4096 }, (_, index) =>
+    Math.sin(2 * Math.PI * 220 * index / sampleRate));
+  expect(estimateMidiPitch(samples, sampleRate)?.midi).toBe(57);
+  const lowE = Float32Array.from({ length: 4096 }, (_, index) =>
+    Math.sin(2 * Math.PI * 41.2 * index / sampleRate));
+  expect(estimateMidiPitch(lowE, sampleRate)?.midi).toBe(28);
 });
 
 test("edit import rejects a mismatched audio hash", async () => {

@@ -20,6 +20,7 @@ import { TabEditor } from "@/components/TabEditor";
 import { PracticeLoop } from "@/components/PracticeLoop";
 import { BeatGridEditor } from "@/components/BeatGridEditor";
 import { RhythmControls } from "@/components/RhythmControls";
+import { MicFeedback } from "@/components/MicFeedback";
 import { EditTransfer } from "@/components/EditTransfer";
 import { EditHistory } from "@/components/EditHistory";
 import { BarReview } from "@/components/BarReview";
@@ -983,6 +984,8 @@ function StudioSession({ trackId }: { trackId: string }) {
             <RhythmControls trackId={trackId} analysis={analysis} playbackRate={playbackRate}
               metronomeEnabled={metronomeEnabled} onToggleMetronome={handleToggleMetronome}
               onApplyTempo={handleTempoOverride} />
+            <MicFeedback key={trackId} analysis={analysis} chords={soundingChords}
+              expectedNotes={transposedNotes.guitar} time={currentTimeSec} playing={isPlaying} />
             {trackId !== "demo" && <BeatGridEditor trackId={trackId} analysis={analysis}
               onSaved={(updated, resolutions) => {
                 setAnalysis(updated);
