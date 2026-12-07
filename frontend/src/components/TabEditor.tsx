@@ -1,9 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { NoteEvent } from "@/types/analysis";
 import { formatTabRhythm, getTabRhythmPosition } from "@/lib/tabRhythm";
 import { parseTabTechnique, TAB_TECHNIQUES } from "@/lib/tabTechniques";
+import { nextTabNoteIndex } from "@/lib/tabKeyboard";
 
 const OPEN_STRINGS = [64, 59, 55, 50, 45, 40];
 const PITCH_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
@@ -13,8 +14,11 @@ export function TabEditor({ notes, time, duration, beats = [], bars = [], meter 
   onSave: (source: NoteEvent, note: NoteEvent | null) => void;
 }) {
   const [selected, setSelected] = useState<NoteEvent | null>(null);
+  const [focusIndex, setFocusIndex] = useState(0);
   const [message, setMessage] = useState("");
+  const noteButtons = useRef<Array<HTMLButtonElement | null>>([]);
   const nearby = notes.filter((note) => note.end_sec >= Math.max(0, time - 2) && note.start_sec <= time + 8).slice(0, 32);
+  const rovingIndex = nearby.length ? Math.min(focusIndex, nearby.length - 1) : 0;
 
   return <details className="studio-panel">
     <summary className="cursor-pointer font-semibold">Edit guitar tab</summary>
@@ -25,8 +29,18 @@ export function TabEditor({ notes, time, duration, beats = [], bars = [], meter 
       setMessage("");
     }}>Add note at playhead</button>
     <p className="my-2 text-sm text-[#c7bfb5]">Near the playhead · standard tuning, before transposition and capo.</p>
-    {nearby.length ? <ul className="flex flex-wrap gap-2">
-      {nearby.map((note) => <li key={note.id}><button type="button" className="playalong-button" onClick={() => {
+    {nearby.length ? <ul className="flex flex-wrap gap-2" aria-label="Nearby guitar notes">
+      {nearby.map((note, index) => <li key={note.id}><button ref={(element) => { noteButtons.current[index] = element; }}
+        type="button" className="playalong-button" data-tab-note-index={index} tabIndex={index === rovingIndex ? 0 : -1}
+        aria-pressed={selected?.id === note.id}
+        onKeyDown={(event) => {
+          const next = nextTabNoteIndex(index, event.key, nearby.length);
+          if (next === null) return;
+          event.preventDefault();
+          setFocusIndex(next);
+          requestAnimationFrame(() => noteButtons.current[next]?.focus());
+        }} onClick={() => {
+        setFocusIndex(index);
         setSelected(note);
         setMessage("");
       }}>
@@ -64,7 +78,7 @@ export function TabEditor({ notes, time, duration, beats = [], bars = [], meter 
         ["fret", "Fret", selected.fret, 0, 24, 1]].map(([name, label, value, min, max, step]) =>
         <label key={name} className="flex flex-col gap-1 text-sm">{label}
           <input className="w-24 rounded border border-[#655b51] bg-[#141312] p-2" type="number"
-            name={String(name)} defaultValue={value} min={min} max={max} step={step} required />
+            name={String(name)} defaultValue={value} min={min} max={max} step={step} required autoFocus={name === "start"} />
         </label>)}
       <label className="flex flex-col gap-1 text-sm">Technique
         <select name="technique" defaultValue={selected.technique ?? ""}

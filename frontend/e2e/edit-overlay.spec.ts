@@ -11,6 +11,7 @@ import { getChord, renderChordSVG } from "../src/lib/chordDatabase";
 import { isChordWithinNextBeat } from "../src/lib/chordPreview";
 import { formatTabRhythm, getTabRhythmPosition } from "../src/lib/tabRhythm";
 import { parseTabTechnique } from "../src/lib/tabTechniques";
+import { nextTabNoteIndex } from "../src/lib/tabKeyboard";
 import { addPracticeTime, emptyPracticeProgress, exportPracticeProgress, importPracticeProgress, mergePracticeProgress, recordLoopCompletions, recordPassRating } from "../src/lib/practiceProgress";
 import type { TrackAnalysis } from "../src/types/analysis";
 
@@ -143,6 +144,16 @@ test("tab editor accepts the supported guitar articulations and clears them expl
   expect(parseTabTechnique("pull-off")).toBe("pull-off");
   expect(parseTabTechnique("")).toBeNull();
   expect(parseTabTechnique("execute")).toBeUndefined();
+});
+
+test("tab note keyboard navigation stays within the nearby note list", () => {
+  expect(nextTabNoteIndex(1, "ArrowRight", 3)).toBe(2);
+  expect(nextTabNoteIndex(1, "ArrowDown", 3)).toBe(2);
+  expect(nextTabNoteIndex(1, "ArrowLeft", 3)).toBe(0);
+  expect(nextTabNoteIndex(0, "ArrowLeft", 3)).toBe(0);
+  expect(nextTabNoteIndex(0, "End", 3)).toBe(2);
+  expect(nextTabNoteIndex(2, "Home", 3)).toBe(0);
+  expect(nextTabNoteIndex(0, "Escape", 3)).toBeNull();
 });
 
 test("local mic scoring accepts chord tones and prefers available note targets", () => {
