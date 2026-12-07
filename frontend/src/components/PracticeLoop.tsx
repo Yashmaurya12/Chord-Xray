@@ -11,6 +11,9 @@ import { ChordChangeTrainer } from "@/components/ChordChangeTrainer";
 import { appendEditGroup, foldEffectiveOperations, readTrackEdits, subscribeToEditChanges } from "@/lib/editOverlay";
 import type { EditResolution } from "@/lib/editOverlay";
 import { estimateKey } from "./ChordProgression";
+import { PracticeProgress } from "@/components/PracticeProgress";
+import { addPracticeTime, emptyPracticeProgress, loadPracticeProgress, recordLoopCompletions, recordPassRating, savePracticeProgress } from "@/lib/practiceProgress";
+import type { TrackPracticeProgress } from "@/lib/practiceProgress";
 
 type Arrangement = NonNullable<TrackAnalysis["arrangement"]>;
 
@@ -52,6 +55,8 @@ export function PracticeLoop({
   const [cleanPasses, setCleanPasses] = useState(0);
   const [pendingPasses, setPendingPasses] = useState(0);
   const [guidedMessage, setGuidedMessage] = useState("");
+  const [progress, setProgress] = useState<TrackPracticeProgress>(() => emptyPracticeProgress(trackId));
+  const [progressReady, setProgressReady] = useState(false);
   const context = useRef<AudioContext | null>(null);
   const lastStroke = useRef("");
   const lastLoopPass = useRef(loopPassCounter);
@@ -88,14 +93,35 @@ export function PracticeLoop({
   const editedCount = new Set(sequence.map((_, index) => symbolAt(index))).size;
   const displayCapo = transpose ? result.capo : cached?.capo ?? result.capo;
   const hasLoopRegion = loop.startSec !== null && loop.endSec !== null && loop.endSec > loop.startSec;
+  const progressStart = loop.enabled && hasLoopRegion ? loop.startSec! : validLoop && first !== undefined ? first : null;
+  const progressEnd = loop.enabled && hasLoopRegion ? loop.endSec! : validLoop && end !== undefined ? end : null;
+
+  useEffect(() => {
+    setProgress(loadPracticeProgress(trackId));
+    setProgressReady(true);
+  }, [trackId]);
+
+  useEffect(() => {
+    if (!progressReady) return;
+    try { savePracticeProgress(progress); } catch { setError("This browser could not save practice progress."); }
+  }, [progress, progressReady]);
+
+  useEffect(() => {
+    if (!playing || !progressReady) return;
+    const timer = window.setInterval(() => setProgress((current) => addPracticeTime(current, 1)), 1000);
+    return () => window.clearInterval(timer);
+  }, [playing, progressReady]);
 
   useEffect(() => {
     const completed = loopPassCounter - lastLoopPass.current;
     lastLoopPass.current = loopPassCounter;
+    if (completed > 0 && progressStart !== null && progressEnd !== null) {
+      setProgress((current) => recordLoopCompletions(current, progressStart, progressEnd, completed));
+    }
     if (completed > 0 && guided && playing && loop.enabled) {
       setPendingPasses((count) => Math.min(8, count + completed));
     }
-  }, [loopPassCounter, guided, playing, loop.enabled]);
+  }, [loopPassCounter, guided, playing, loop.enabled, progressStart, progressEnd]);
 
   useEffect(() => {
     if (guided && !loop.enabled) {
@@ -117,6 +143,9 @@ export function PracticeLoop({
 
   function markCleanPass() {
     if (!pendingPasses) return;
+    if (progressStart !== null && progressEnd !== null) {
+      setProgress((current) => recordPassRating(current, progressStart, progressEnd, true));
+    }
     const result = recordCleanPracticePass(playbackRate, cleanPasses, passesRequired, rateStep);
     setPendingPasses((count) => Math.max(0, count - 1));
     setCleanPasses(result.cleanPasses);
@@ -135,6 +164,9 @@ export function PracticeLoop({
 
   function markMissedPass() {
     if (!pendingPasses) return;
+    if (progressStart !== null && progressEnd !== null) {
+      setProgress((current) => recordPassRating(current, progressStart, progressEnd, false));
+    }
     setPendingPasses((count) => Math.max(0, count - 1));
     setCleanPasses(0);
     setGuidedMessage("Pass marked missed. The clean-pass count has reset.");
@@ -270,6 +302,7 @@ export function PracticeLoop({
         <p aria-live="polite" className="text-sm text-[#c7bfb5]">{guidedMessage}</p>
       </div>
     </details>
+    <PracticeProgress trackId={trackId} progress={progress} onImport={setProgress} />
     <ChordChangeTrainer chords={chords} bpm={bpm} meter={meter} duration={duration} capo={capo}
       metronomeEnabled={metronomeEnabled} onToggleMetronome={onToggleMetronome} onLoop={onLoop} />
     <div className="chord-sheet-meta text-sm">

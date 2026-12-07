@@ -7,6 +7,7 @@ import { estimateTapTempo } from "../src/lib/tapTempo";
 import { chordPitchClasses, estimateMidiPitch, matchesExpectedPitch } from "../src/lib/micScoring";
 import { findHardChordChanges } from "../src/lib/chordTrainer";
 import { simplifyChord } from "../src/components/ChordProgression";
+import { addPracticeTime, emptyPracticeProgress, exportPracticeProgress, importPracticeProgress, mergePracticeProgress, recordLoopCompletions, recordPassRating } from "../src/lib/practiceProgress";
 import type { TrackAnalysis } from "../src/types/analysis";
 
 test("append-only undo and redo fold restores the whole edit group", () => {
@@ -97,6 +98,18 @@ test("simplify mode reduces extensions to playable major and minor triads", () =
   expect(simplifyChord("Am7")).toBe("Am");
   expect(simplifyChord("G7")).toBe("G");
   expect(simplifyChord("F#m9")).toBe("F#m");
+});
+
+test("practice progress stores loop ratings and safely checks JSON song identity", () => {
+  const started = addPracticeTime(emptyPracticeProgress("track-a"), 9);
+  const looped = recordLoopCompletions(started, 12, 20, 2);
+  const clean = recordPassRating(looped, 12, 20, true);
+  const missed = recordPassRating(clean, 12, 20, false);
+  expect(missed).toMatchObject({ practiceSeconds: 9, completedLoops: 2, cleanPasses: 1,
+    missedPasses: 1, currentStreak: 0, bestStreak: 1 });
+  expect(importPracticeProgress(exportPracticeProgress(missed), "track-a")).toEqual(missed);
+  expect(() => importPracticeProgress(exportPracticeProgress(missed), "track-b")).toThrow("different song");
+  expect(mergePracticeProgress(emptyPracticeProgress("track-a"), missed)).toEqual(missed);
 });
 
 test("local mic scoring accepts chord tones and prefers available note targets", () => {
