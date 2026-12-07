@@ -1,6 +1,7 @@
 @import "tailwindcss";
 
 :root {
+  color-scheme: light dark;
   --bg-canvas: #141312;
   --bg-panel: #1C1A18;
   --bg-elevated: #23201D;
@@ -155,6 +156,26 @@ html { color-scheme: dark; scrollbar-color: #655b51 #191715; }
 
 @media (prefers-reduced-motion: reduce) {
   .next-chord-preview { animation: none; }
+  *, *::before, *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+:focus-visible { outline: 3px solid #ffd166; outline-offset: 2px; }
+
+@media (prefers-contrast: more) {
+  button, input, select, summary, a { border-color: currentColor !important; }
+  [aria-pressed="true"], [data-active="true"] { outline: 2px solid currentColor; outline-offset: 1px; }
+  :focus-visible { outline-width: 4px; outline-color: #ffdf00; }
+}
+
+@media (forced-colors: active) {
+  button, input, select, summary, a { forced-color-adjust: auto; border-color: ButtonText !important; }
+  :focus-visible { outline: 3px solid Highlight; }
+  [aria-pressed="true"], [data-active="true"] { outline: 2px solid Highlight; }
 }
 
 .print-lead-sheet { display: none; }

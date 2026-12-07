@@ -93,6 +93,8 @@ export function TransportBar({
           <button
             type="button"
             onClick={onTogglePlay}
+            aria-label={isPlaying ? "Pause playback" : "Start playback"}
+            aria-pressed={isPlaying}
             className="flex items-center gap-2 px-4 min-h-11 bg-[#D4845A] text-[#141312] font-semibold text-xs tracking-wide rounded-sm hover:bg-[#df926a] transition-colors cursor-pointer"
           >
             {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
@@ -143,6 +145,7 @@ export function TransportBar({
               type="button"
               onClick={onSetLoopA}
               title="Set Loop Start (A)"
+              aria-label={`Set loop start A${loop.startSec !== null ? ` at ${formatTime(loop.startSec)}` : ""}`}
               className="px-2 py-1 text-[11px] font-mono-tabular bg-[#141312] text-[#EAE5DC] hover:bg-[#23201D] border-r border-[#2E2B27] cursor-pointer"
             >
               A{loop.startSec !== null ? `:${loop.startSec.toFixed(1)}` : ""}
@@ -151,6 +154,7 @@ export function TransportBar({
               type="button"
               onClick={onSetLoopB}
               title="Set Loop End (B)"
+              aria-label={`Set loop end B${loop.endSec !== null ? ` at ${formatTime(loop.endSec)}` : ""}`}
               className="px-2 py-1 text-[11px] font-mono-tabular bg-[#141312] text-[#EAE5DC] hover:bg-[#23201D] border-r border-[#2E2B27] cursor-pointer"
             >
               B{loop.endSec !== null ? `:${loop.endSec.toFixed(1)}` : ""}
@@ -160,6 +164,7 @@ export function TransportBar({
               onClick={onToggleLoop}
               disabled={loop.startSec === null || loop.endSec === null}
               title="Toggle A-B Loop"
+              aria-label="Toggle A-B loop" aria-pressed={loop.enabled}
               className={`px-2 min-h-11 text-[11px] font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-40 ${
                 loop.enabled
                   ? "bg-[#7A9A7E] text-[#141312]"
@@ -174,6 +179,7 @@ export function TransportBar({
                 type="button"
                 onClick={onClearLoop}
                 title="Clear A-B Loop"
+                aria-label="Clear A-B loop"
                 className="px-1.5 py-1 text-[11px] font-mono-tabular bg-[#141312] text-[#C26D53] hover:bg-[#23201D] border-l border-[#2E2B27] cursor-pointer"
               >
                 ×
@@ -185,6 +191,7 @@ export function TransportBar({
             <button
               type="button"
               onClick={() => onInstrumentChange("guitar")}
+              aria-label="Show guitar notes" aria-pressed={instrument === "guitar"}
               className={`px-2.5 py-1 text-[11px] font-semibold tracking-wider cursor-pointer ${
                 instrument === "guitar"
                   ? "bg-[#EAE5DC] text-[#141312]"
@@ -196,6 +203,7 @@ export function TransportBar({
             <button
               type="button"
               onClick={() => onInstrumentChange("bass")}
+              aria-label="Show bass notes" aria-pressed={instrument === "bass"}
               className={`px-2.5 py-1 text-[11px] font-semibold tracking-wider cursor-pointer ${
                 instrument === "bass"
                   ? "bg-[#EAE5DC] text-[#141312]"

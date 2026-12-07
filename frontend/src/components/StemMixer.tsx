@@ -82,7 +82,9 @@ export function StemMixer({ isolatedGuitar, availableStems = ["vocals", "guitar"
               </div>
 
               {/* Analog LED Meter Bar */}
-              <div className="h-1.5 w-full bg-[#23201D] border border-[#2E2B27] overflow-hidden">
+              <div className="h-1.5 w-full bg-[#23201D] border border-[#2E2B27] overflow-hidden"
+                role="meter" aria-label={`${label} level`} aria-valuemin={0} aria-valuemax={100}
+                aria-valuenow={meterPct} aria-valuetext={`${meterPct}% signal level${isSilenced ? ", silenced" : ""}`}>
                 <div
                   className="h-full transition-[width] duration-75"
                   style={{

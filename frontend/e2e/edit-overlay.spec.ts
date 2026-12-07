@@ -1,4 +1,8 @@
 import { expect, test } from "@playwright/test";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { TransportBar } from "../src/components/TransportBar";
+import { StemMixer } from "../src/components/StemMixer";
 import { editHistoryState, foldEffectiveOperations, importTrackEdits } from "../src/lib/editOverlay";
 import { buildBarReviewCards, repeatReviewForBar, selectedRepeatTargets } from "../src/lib/barReview";
 import { recordCleanPracticePass } from "../src/lib/guidedPractice";
@@ -221,6 +225,28 @@ test("MusicXML export places capo, edited chords, and timed words in the matchin
   expect(xml).toContain("<kind text=\"F#m\">minor</kind><offset>960</offset>");
   expect(xml).toContain("<words>hello</words>");
   expect(xml).toContain("<measure number=\"2\">");
+});
+
+test("transport and mixer render accessible names, states, and level values", () => {
+  const transport = renderToStaticMarkup(React.createElement(TransportBar, {
+    isPlaying: false, currentTimeSec: 0, durationSec: 120, bpm: 120, playbackRate: 1,
+    instrument: "guitar", loop: { enabled: false, startSec: null, endSec: null },
+    onTogglePlay: () => undefined, onSeek: () => undefined, onRateChange: () => undefined,
+    onInstrumentChange: () => undefined, onSetLoopA: () => undefined, onSetLoopB: () => undefined,
+    onToggleLoop: () => undefined, onClearLoop: () => undefined,
+  }));
+  const mixer = renderToStaticMarkup(React.createElement(StemMixer, {
+    isolatedGuitar: true,
+    mixer: Object.fromEntries(["vocals", "guitar", "bass", "drums", "other", "piano"].map((key) =>
+      [key, { gain: 1, muted: false, solo: false }])) as never,
+    levels: Object.fromEntries(["vocals", "guitar", "bass", "drums", "other", "piano"].map((key) => [key, .25])) as never,
+    availableStems: ["guitar"], onChange: () => undefined,
+  }));
+  expect(transport).toContain('aria-label="Start playback"');
+  expect(transport).toContain('aria-label="Toggle A-B loop" aria-pressed="false"');
+  expect(transport).toContain('aria-label="Show guitar notes" aria-pressed="true"');
+  expect(mixer).toContain('role="meter" aria-label="GUITAR level" aria-valuemin="0" aria-valuemax="100" aria-valuenow="65"');
+  expect(mixer).toContain('aria-label="GUITAR solo" aria-pressed="false"');
 });
 
 test("local mic scoring accepts chord tones and prefers available note targets", () => {
