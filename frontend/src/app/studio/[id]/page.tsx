@@ -79,6 +79,7 @@ function StudioSession({ trackId }: { trackId: string }) {
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTimeSec, setCurrentTimeSec] = useState(0);
   const [playbackRate, setPlaybackRate] = useState(1.0);
+  const [loopPassCounter, setLoopPassCounter] = useState(0);
   const [transposeSemitones, setTransposeSemitones] = useState(0);
   const [instrument, setInstrument] = useState<InstrumentMode>("guitar");
   const [mixer, setMixer] = useState<MixerMap>(INITIAL_MIXER);
@@ -425,6 +426,7 @@ function StudioSession({ trackId }: { trackId: string }) {
       if (engine) {
         const sync = engine.syncFrame();
         timeSec = sync.timeSec;
+        if (sync.looped) setLoopPassCounter((count) => count + 1);
         if (sync.ended) {
           setIsPlaying(false);
         }
@@ -607,6 +609,14 @@ function StudioSession({ trackId }: { trackId: string }) {
         payload: { clear: true, enabled: false } }]);
     }
   }, [saveEditGroup, loop.startSec, loop.endSec]);
+
+  const startGuidedPractice = useCallback((rate: number) => {
+    if (loop.startSec === null || loop.endSec === null || loop.endSec <= loop.startSec) return;
+    handleRateChange(rate);
+    updateLoop({ ...loop, enabled: true });
+    handleSeek(loop.startSec);
+    if (!isPlaying) void handleTogglePlay();
+  }, [loop, handleRateChange, updateLoop, handleSeek, isPlaying, handleTogglePlay]);
 
   const snapTime = useCallback((time: number) => {
     if (!snap || !analysis?.beats.length) return Number(time.toFixed(2));
@@ -953,6 +963,8 @@ function StudioSession({ trackId }: { trackId: string }) {
                 chordKey={analysis.meta.chord_key} keySource={analysis.meta.key_source} editResolutions={editResolutions}
                 arrangement={analysis.arrangement} boundaries={analysis.arrangement?.change_boundaries ?? analysis.bar_boundaries}
                 transpose={transposeSemitones} capo={capo} time={currentTimeSec} playing={isPlaying}
+                loop={loop} playbackRate={playbackRate} loopPassCounter={loopPassCounter}
+                onStartGuidedPractice={startGuidedPractice} onPlaybackRate={handleRateChange}
                 detail={detail} onCapo={setCapo} onTranspose={changeTranspose}
                 onPreviewChord={setPracticeChord} onSeek={(time, chord) => { setPracticeChord(chord ?? null); handleSeek(time); }}
                 onLoop={(startSec, endSec) => {

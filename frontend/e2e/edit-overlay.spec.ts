@@ -1,6 +1,8 @@
 import { expect, test } from "@playwright/test";
 import { editHistoryState, foldEffectiveOperations, importTrackEdits } from "../src/lib/editOverlay";
 import { buildBarReviewCards, repeatReviewForBar, selectedRepeatTargets } from "../src/lib/barReview";
+import { recordCleanPracticePass } from "../src/lib/guidedPractice";
+import { SyncClock } from "../src/engine/SyncClock";
 import type { TrackAnalysis } from "../src/types/analysis";
 
 test("append-only undo and redo fold restores the whole edit group", () => {
@@ -59,6 +61,26 @@ test("bar review uses weighted raw confidence and stores only reviewed repeat ti
     { barIndex: 2, startSec: 4, endSec: 6 },
   ]);
   expect(selectedRepeatTargets(repeatContext!, [2])).toEqual([{ barIndex: 2, startSec: 4, endSec: 6 }]);
+});
+
+test("guided practice raises speed only after the configured clean-pass count", () => {
+  const firstPass = recordCleanPracticePass(0.6, 0, 2, 0.05);
+  expect(firstPass).toEqual({ cleanPasses: 1, playbackRate: 0.6, advanced: false, finished: false });
+  const secondPass = recordCleanPracticePass(firstPass.playbackRate, firstPass.cleanPasses, 2, 0.05);
+  expect(secondPass).toEqual({ cleanPasses: 0, playbackRate: 0.65, advanced: true, finished: false });
+  const lastStep = recordCleanPracticePass(0.98, 0, 1, 0.05);
+  expect(lastStep).toMatchObject({ playbackRate: 1, advanced: true, finished: true });
+});
+
+test("sync clock marks an A-B loop wrap for guided pass review", () => {
+  let audioTime = 0;
+  const clock = new SyncClock();
+  clock.attachContext({ get currentTime() { return audioTime; } } as AudioContext);
+  clock.setDuration(8);
+  clock.setLoop({ enabled: true, startSec: 2, endSec: 4 });
+  clock.play(2);
+  audioTime = 2.1;
+  expect(clock.tick()).toEqual({ timeSec: 2, looped: true, ended: false });
 });
 
 test("edit import rejects a mismatched audio hash", async () => {

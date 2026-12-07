@@ -249,7 +249,7 @@ export class AudioEngine {
    * Called inside the 60fps animation frame to handle A-B loop wraparound
    * and keep all 4 stems tightly locked within 30ms.
    */
-  syncFrame(): { timeSec: number; ended: boolean } {
+  syncFrame(): { timeSec: number; looped: boolean; ended: boolean } {
     const { timeSec, looped, ended } = this.clock.tick();
 
     if (looped) {
@@ -274,7 +274,7 @@ export class AudioEngine {
       }
     }
 
-    return { timeSec, ended };
+    return { timeSec, looped, ended };
   }
 
   /** Returns normalized 0..1 RMS level for each stem for VU meters. */

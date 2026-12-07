@@ -3,8 +3,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type { ChordEvent, TrackAnalysis } from "@/types/analysis";
+import type { LoopRegion } from "@/types/analysis";
 import { getChord, parseChordName, transposeChord } from "@/lib/chordDatabase";
 import { analyzePracticeLoop } from "@/lib/practiceLoop";
+import { recordCleanPracticePass } from "@/lib/guidedPractice";
 import { appendEditGroup, foldEffectiveOperations, readTrackEdits, subscribeToEditChanges } from "@/lib/editOverlay";
 import type { EditResolution } from "@/lib/editOverlay";
 import { estimateKey } from "./ChordProgression";
@@ -14,6 +16,7 @@ type Arrangement = NonNullable<TrackAnalysis["arrangement"]>;
 export function PracticeLoop({
   trackId, chords, bpm, meter, beats, duration, arrangement, boundaries = [], transpose,
   capo, time, playing, detail, keyEstimate, chromaKey, chordKey, keySource, editResolutions = [],
+  loop, playbackRate, loopPassCounter, onStartGuidedPractice, onPlaybackRate,
   onLoop, onCapo, onSeek, onTranspose, onPreviewChord,
 }: {
   trackId: string; chords: ChordEvent[]; bpm: number; meter: string; beats: number[]; duration: number;
@@ -21,7 +24,9 @@ export function PracticeLoop({
   keySource?: "chroma" | "chords" | "chroma+chords" | null;
   editResolutions?: EditResolution[];
   arrangement?: Arrangement | null; boundaries?: number[]; transpose: number; capo: number;
+  loop: LoopRegion; playbackRate: number; loopPassCounter: number;
   time: number; playing: boolean; detail: ReactNode;
+  onStartGuidedPractice: (startingRate: number) => void; onPlaybackRate: (rate: number) => void;
   onLoop: (start: number, end: number) => void; onCapo: (fret: number) => void;
   onPreviewChord: (symbol: string | null) => void; onSeek: (time: number, chord?: string) => void; onTranspose: (value: number) => void;
 }) {
@@ -37,8 +42,16 @@ export function PracticeLoop({
   const [error, setError] = useState("");
   const [original, setOriginal] = useState(false);
   const [compare, setCompare] = useState(false);
+  const [guided, setGuided] = useState(false);
+  const [startingRate, setStartingRate] = useState(0.65);
+  const [rateStep, setRateStep] = useState(0.05);
+  const [passesRequired, setPassesRequired] = useState(3);
+  const [cleanPasses, setCleanPasses] = useState(0);
+  const [pendingPasses, setPendingPasses] = useState(0);
+  const [guidedMessage, setGuidedMessage] = useState("");
   const context = useRef<AudioContext | null>(null);
   const lastStroke = useRef("");
+  const lastLoopPass = useRef(loopPassCounter);
   const barCount = sequence.length;
   const first = cached ? boundaries[cacheStart] : result.sections[0]?.start;
   const end = cached ? boundaries[cacheStart + barCount] : result.sections[0]?.end;
@@ -71,6 +84,58 @@ export function PracticeLoop({
   const activeSymbol = slot >= 0 ? symbolAt(slot) : "";
   const editedCount = new Set(sequence.map((_, index) => symbolAt(index))).size;
   const displayCapo = transpose ? result.capo : cached?.capo ?? result.capo;
+  const hasLoopRegion = loop.startSec !== null && loop.endSec !== null && loop.endSec > loop.startSec;
+
+  useEffect(() => {
+    const completed = loopPassCounter - lastLoopPass.current;
+    lastLoopPass.current = loopPassCounter;
+    if (completed > 0 && guided && playing && loop.enabled) {
+      setPendingPasses((count) => Math.min(8, count + completed));
+    }
+  }, [loopPassCounter, guided, playing, loop.enabled]);
+
+  useEffect(() => {
+    if (guided && !loop.enabled) {
+      setGuided(false);
+      setPendingPasses(0);
+      setGuidedMessage("Guided practice stopped because looping was turned off.");
+    }
+  }, [guided, loop.enabled]);
+
+  function startGuidedPractice() {
+    if (!hasLoopRegion) return;
+    lastLoopPass.current = loopPassCounter;
+    setCleanPasses(0);
+    setPendingPasses(0);
+    setGuided(true);
+    setGuidedMessage("Looping at the selected starting speed. Mark each completed pass clean or missed.");
+    onStartGuidedPractice(startingRate);
+  }
+
+  function markCleanPass() {
+    if (!pendingPasses) return;
+    const result = recordCleanPracticePass(playbackRate, cleanPasses, passesRequired, rateStep);
+    setPendingPasses((count) => Math.max(0, count - 1));
+    setCleanPasses(result.cleanPasses);
+    if (result.advanced) onPlaybackRate(result.playbackRate);
+    if (result.finished) {
+      setGuided(false);
+      setGuidedMessage(result.advanced
+        ? `Full speed reached (${result.playbackRate.toFixed(2)}×). Nice work.`
+        : "Full speed reached. Nice work.");
+    } else if (result.advanced) {
+      setGuidedMessage(`Speed increased to ${result.playbackRate.toFixed(2)}×. Keep going.`);
+    } else {
+      setGuidedMessage(`Clean pass recorded: ${result.cleanPasses} of ${passesRequired}.`);
+    }
+  }
+
+  function markMissedPass() {
+    if (!pendingPasses) return;
+    setPendingPasses((count) => Math.max(0, count - 1));
+    setCleanPasses(0);
+    setGuidedMessage("Pass marked missed. The clean-pass count has reset.");
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -155,6 +220,53 @@ export function PracticeLoop({
       <button className="playalong-button" type="button" aria-pressed={original}
         onClick={() => { onPreviewChord(null); setOriginal(!original); }}>{original ? "Original" : "Simplified"}</button>
     </header>
+    <details className="rounded-lg border border-[#51483e] bg-[#171513] p-3">
+      <summary className="cursor-pointer font-semibold">Guided practice</summary>
+      <div className="mt-3 space-y-3">
+        <p className="text-sm text-[#c7bfb5]">
+          Start a loop slowly. After each pass, mark it clean; the speed rises after your chosen number of clean passes.
+        </p>
+        <div className="flex flex-wrap items-end gap-4">
+          <label className="grid gap-1 text-sm">
+            Starting speed <span>{startingRate.toFixed(2)}×</span>
+            <input aria-label="Guided starting speed" type="range" min="0.5" max="1" step="0.05"
+              value={startingRate} disabled={guided}
+              onChange={(event) => setStartingRate(Number(event.target.value))} />
+          </label>
+          <label className="grid gap-1 text-sm">
+            Increase by
+            <input aria-label="Guided speed increase" className="w-24 rounded border border-[#655b51] bg-[#141312] p-2"
+              type="number" min="0.01" max="0.2" step="0.01" value={rateStep}
+              onChange={(event) => setRateStep(Math.max(0.01, Math.min(0.2, Number(event.target.value) || 0.01)))} />
+          </label>
+          <label className="grid gap-1 text-sm">
+            Clean passes before speeding up
+            <input aria-label="Clean passes before speeding up" className="w-24 rounded border border-[#655b51] bg-[#141312] p-2"
+              type="number" min="1" max="8" step="1" value={passesRequired}
+              onChange={(event) => {
+                setPassesRequired(Math.max(1, Math.min(8, Math.floor(Number(event.target.value) || 1))));
+                setCleanPasses(0);
+              }} />
+          </label>
+        </div>
+        {!guided ? <button className="playalong-button" type="button" disabled={!hasLoopRegion}
+          onClick={startGuidedPractice}>Start guided practice</button> : <div className="flex flex-wrap items-center gap-2">
+          <span aria-label="Guided practice progress" className="text-sm">
+            Speed {playbackRate.toFixed(2)}× · Clean passes {cleanPasses}/{passesRequired}
+            {pendingPasses > 0 ? ` · ${pendingPasses} completed loop${pendingPasses === 1 ? "" : "s"} to review` : ""}
+          </span>
+          <button className="playalong-button" type="button" disabled={!pendingPasses}
+            onClick={markCleanPass}>Mark completed pass clean</button>
+          <button className="playalong-button" type="button" disabled={!pendingPasses}
+            onClick={markMissedPass}>Mark missed · reset count</button>
+          <button className="playalong-button" type="button" onClick={() => {
+            setGuided(false); setPendingPasses(0); setCleanPasses(0); setGuidedMessage("Guided practice stopped.");
+          }}>Stop guided practice</button>
+        </div>}
+        {!hasLoopRegion && <p className="text-sm text-[#c7bfb5]">Choose a section loop or set A and B points first.</p>}
+        <p aria-live="polite" className="text-sm text-[#c7bfb5]">{guidedMessage}</p>
+      </div>
+    </details>
     <div className="chord-sheet-meta text-sm">
       <span title={keySource ? `Chroma: ${chromaKey ?? "unknown"}; chord-derived: ${chordKey ?? "unknown"}` : undefined}>
         Key <strong>{!transpose ? cached?.key ?? keyEstimate ?? estimateKey(chords) : estimateKey(chords)}</strong>
