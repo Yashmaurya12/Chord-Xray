@@ -33,6 +33,7 @@ YouTube search and downloading require network access and the backend's `yt-dlp`
 - Loop an entire section with **Loop Section** or set an A–B loop from the playhead.
 - Use guided practice to start a loop at a selected slow speed, mark completed passes clean or missed, and automatically step the speed up after a configurable clean-pass count.
 - Drill the hardest capo-relative chord changes in a short loop with the metronome enabled.
+- Switch between simplified triads/easier capo-relative shapes and the full estimated chord voicings. Turning on **Simplify** selects the recommended capo; you can still change it afterward.
 - Edit chord names in a progression and apply the correction to matching repeats. These edits are saved in the browser for that track.
 - View a detected strumming pattern on an eighth-note count: `1 & 2 & 3 & 4 &` in 4/4 or `1 & 2 & 3 &` in 3/4. The slots show downstroke (`D`/`↓`), upstroke (`U`/`↑`), muted/percussive transient (`x`/`×`), or rest (`-`). When evidence is inconclusive, the studio uses a canonical suggested pattern.
 - Use the optional low-volume synthesized chord guide to compare a progression with the original audio.

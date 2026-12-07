@@ -146,7 +146,12 @@ export function ChordProgression({
           <h2 id="progression-title" className="text-2xl font-semibold">Chord progression</h2>
           <p className="text-sm text-[#c7bfb5]">Sections and key are estimated.</p>
         </div>
-        <StudioSwitch checked={simplify} onChange={onSimplify}>Simplify</StudioSwitch>
+        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Chord voicing style">
+          <button type="button" className="playalong-button" aria-pressed={!simplify}
+            onClick={() => onSimplify(false)}>Play like the record</button>
+          <button type="button" className="playalong-button" aria-pressed={simplify}
+            onClick={() => onSimplify(true)}>Simplify</button>
+        </div>
       </header>
       <div className="chord-sheet-meta">
         <span title="Estimated sounding key">Key <strong>{key}</strong></span>

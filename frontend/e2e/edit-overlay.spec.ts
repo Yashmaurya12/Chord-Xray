@@ -6,6 +6,7 @@ import { SyncClock } from "../src/engine/SyncClock";
 import { estimateTapTempo } from "../src/lib/tapTempo";
 import { chordPitchClasses, estimateMidiPitch, matchesExpectedPitch } from "../src/lib/micScoring";
 import { findHardChordChanges } from "../src/lib/chordTrainer";
+import { simplifyChord } from "../src/components/ChordProgression";
 import type { TrackAnalysis } from "../src/types/analysis";
 
 test("append-only undo and redo fold restores the whole edit group", () => {
@@ -89,6 +90,13 @@ test("sync clock marks an A-B loop wrap for guided pass review", () => {
 test("tap tempo uses the middle tap spacing and waits for enough taps", () => {
   expect(estimateTapTempo([0, 500])).toBeNull();
   expect(estimateTapTempo([0, 500, 1000, 1900, 2400])).toBe(120);
+});
+
+test("simplify mode reduces extensions to playable major and minor triads", () => {
+  expect(simplifyChord("Cmaj7")).toBe("C");
+  expect(simplifyChord("Am7")).toBe("Am");
+  expect(simplifyChord("G7")).toBe("G");
+  expect(simplifyChord("F#m9")).toBe("F#m");
 });
 
 test("local mic scoring accepts chord tones and prefers available note targets", () => {

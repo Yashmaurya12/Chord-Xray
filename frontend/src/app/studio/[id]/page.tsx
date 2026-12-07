@@ -973,7 +973,10 @@ function StudioSession({ trackId }: { trackId: string }) {
             suggestedCapo={suggestedCapo}
             transpose={transposeSemitones}
             simplify={simplify}
-            onSimplify={setSimplify}
+            onSimplify={(easy) => {
+              setSimplify(easy);
+              if (easy) setCapo(suggestedCapo);
+            }}
             onCapo={setCapo}
             onTranspose={changeTranspose}
             onSeek={(index) => { setPracticeChord(null); handleSeek(transposedChords[index].start_sec); }}
