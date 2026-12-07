@@ -3,6 +3,7 @@
 import { useState } from "react";
 import type { NoteEvent } from "@/types/analysis";
 import { formatTabRhythm, getTabRhythmPosition } from "@/lib/tabRhythm";
+import { parseTabTechnique, TAB_TECHNIQUES } from "@/lib/tabTechniques";
 
 const OPEN_STRINGS = [64, 59, 55, 50, 45, 40];
 const PITCH_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
@@ -44,14 +45,16 @@ export function TabEditor({ notes, time, duration, beats = [], bars = [], meter 
       const end_sec = Number(data.get("end"));
       const string = Number(data.get("string"));
       const fret = Number(data.get("fret"));
+      const technique = parseTabTechnique(data.get("technique"));
       if (!(start_sec >= 0 && end_sec > start_sec && end_sec <= duration) ||
-        !Number.isInteger(string) || string < 1 || string > 6 || !Number.isInteger(fret) || fret < 0 || fret > 24) {
-        setMessage("Check the note timing, string, and fret.");
+        !Number.isInteger(string) || string < 1 || string > 6 || !Number.isInteger(fret) || fret < 0 || fret > 24 ||
+        technique === undefined) {
+        setMessage("Check the note timing, string, fret, and technique.");
         return;
       }
       const midi = OPEN_STRINGS[string - 1] + fret;
       onSave(selected, { ...selected, start_sec, end_sec, midi, string, fret,
-        pitch_name: PITCH_NAMES[midi % 12] + (Math.floor(midi / 12) - 1), confidence: null, technique: null });
+        pitch_name: PITCH_NAMES[midi % 12] + (Math.floor(midi / 12) - 1), confidence: null, technique });
       setSelected(null);
       setMessage("Note updated.");
     }}>
@@ -63,6 +66,15 @@ export function TabEditor({ notes, time, duration, beats = [], bars = [], meter 
           <input className="w-24 rounded border border-[#655b51] bg-[#141312] p-2" type="number"
             name={String(name)} defaultValue={value} min={min} max={max} step={step} required />
         </label>)}
+      <label className="flex flex-col gap-1 text-sm">Technique
+        <select name="technique" defaultValue={selected.technique ?? ""}
+          className="min-h-11 rounded border border-[#655b51] bg-[#141312] px-2">
+          <option value="">None</option>
+          {TAB_TECHNIQUES.map((technique) => <option key={technique} value={technique}>
+            {technique === "hammer-on" ? "Hammer-on" : technique === "pull-off" ? "Pull-off" : technique[0].toUpperCase() + technique.slice(1)}
+          </option>)}
+        </select>
+      </label>
       <button className="playalong-button" type="submit">Save note</button>
       {notes.some((note) => note.id === selected.id) && <button className="playalong-button" type="button" onClick={() => {
         onSave(selected, null);

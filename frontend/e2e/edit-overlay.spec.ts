@@ -10,6 +10,7 @@ import { simplifyChord } from "../src/components/ChordProgression";
 import { getChord, renderChordSVG } from "../src/lib/chordDatabase";
 import { isChordWithinNextBeat } from "../src/lib/chordPreview";
 import { formatTabRhythm, getTabRhythmPosition } from "../src/lib/tabRhythm";
+import { parseTabTechnique } from "../src/lib/tabTechniques";
 import { addPracticeTime, emptyPracticeProgress, exportPracticeProgress, importPracticeProgress, mergePracticeProgress, recordLoopCompletions, recordPassRating } from "../src/lib/practiceProgress";
 import type { TrackAnalysis } from "../src/types/analysis";
 
@@ -133,6 +134,15 @@ test("tab rhythm display maps note starts and durations onto the beat and bar gr
     .toBe("Bar 1 · Beat 2 & · eighth");
   expect(formatTabRhythm(getTabRhythmPosition(2, 3, beats, bars, "4/4")))
     .toBe("Bar 2 · Beat 1 · half");
+});
+
+test("tab editor accepts the supported guitar articulations and clears them explicitly", () => {
+  expect(parseTabTechnique("bend")).toBe("bend");
+  expect(parseTabTechnique("slide")).toBe("slide");
+  expect(parseTabTechnique("hammer-on")).toBe("hammer-on");
+  expect(parseTabTechnique("pull-off")).toBe("pull-off");
+  expect(parseTabTechnique("")).toBeNull();
+  expect(parseTabTechnique("execute")).toBeUndefined();
 });
 
 test("local mic scoring accepts chord tones and prefers available note targets", () => {

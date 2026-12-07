@@ -51,7 +51,7 @@ YouTube search and downloading require network access and the backend's `yt-dlp`
 - Correct a cached song's beat grid in the studio: choose 3/4 or 4/4, select beat 1, and drag bar lines. Saving rebuilds chords, sections, and strumming from the existing separated stems without repeating separation.
 - View guitar or bass notes on a scrolling, high-DPI fretboard synchronized to the Web Audio clock.
 - Opt in to local microphone pitch/onset feedback with a per-bar hit/miss heatmap and timing calibration. Audio is not recorded or uploaded.
-- Edit guitar tab notes by moving, adding, removing, or changing a note's string and fret. Nearby notes show their beat/bar position and estimated rhythmic duration. Tab edits and practice settings are saved per track in this browser.
+- Edit guitar tab notes by moving, adding, removing, or changing a note's string and fret; mark bends, slides, hammer-ons, and pull-offs. Nearby notes show their beat/bar position and estimated rhythmic duration. Tab edits and practice settings are saved per track in this browser.
 - Browse chord-library voicings with finger numbers and select a shape for the studio.
 
 ## Project layout
