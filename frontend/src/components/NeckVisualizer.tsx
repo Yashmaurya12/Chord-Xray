@@ -4,11 +4,12 @@ import { ChevronLeft, ChevronRight, Pencil } from "lucide-react";
 import { describeVoicing, getChord, renderChordSVG } from "@/lib/chordDatabase";
 import type { ChordEvent, InstrumentMode, NoteEvent } from "@/types/analysis";
 
-export function NeckVisualizer({ instrument, activeChord, activeNotes, capo, onVoicing, onEdit }: {
+export function NeckVisualizer({ instrument, activeChord, activeNotes, capo, leftHanded = false, onVoicing, onEdit }: {
   instrument: InstrumentMode;
   activeChord: ChordEvent | null;
   activeNotes: NoteEvent[];
   capo: number;
+  leftHanded?: boolean;
   onVoicing: (symbol: string, shape: string) => void;
   onEdit?: () => void;
 }) {
@@ -46,7 +47,7 @@ export function NeckVisualizer({ instrument, activeChord, activeNotes, capo, onV
         {shape ? (
           <>
             <div className="mx-auto w-full max-w-48" dangerouslySetInnerHTML={{
-              __html: renderChordSVG(shape, { accentColor: "#d9d0c5" }),
+              __html: renderChordSVG(shape, { accentColor: "#d9d0c5", leftHanded }),
             }} />
             <p className="text-center text-sm">{describeVoicing(shape)}{offset ? " relative to capo" : ""}</p>
             {shapes.length > 1 && <div className="mt-2 flex items-center justify-center gap-2">

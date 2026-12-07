@@ -3,9 +3,10 @@
 import { useState } from "react";
 import { describeVoicing, getChord, renderChordSVG } from "@/lib/chordDatabase";
 
-export function ChordLibrary({ shape, selected, onSelect }: {
+export function ChordLibrary({ shape, selected, leftHanded = false, onSelect }: {
   shape?: string;
   selected?: string;
+  leftHanded?: boolean;
   onSelect: (symbol: string, shapeCode: string) => void;
 }) {
   const [query, setQuery] = useState("");
@@ -35,7 +36,7 @@ export function ChordLibrary({ shape, selected, onSelect }: {
             aria-pressed={selected === voicing.shapeCode && getChord(shape || "")[0]?.name === voicing.name}
             className="w-36 rounded border border-[#45403A] p-2 aria-pressed:border-[#D4845A]"
             aria-label={voicing.name + ", " + describeVoicing(voicing)}>
-            <div dangerouslySetInnerHTML={{ __html: renderChordSVG(voicing, { accentColor: "#d9d0c5" }) }} />
+            <div dangerouslySetInnerHTML={{ __html: renderChordSVG(voicing, { accentColor: "#d9d0c5", leftHanded }) }} />
             <span className="text-xs capitalize">{describeVoicing(voicing)}</span>
           </button>
         ))}

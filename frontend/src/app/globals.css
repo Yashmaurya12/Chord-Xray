@@ -144,3 +144,15 @@ html { color-scheme: dark; scrollbar-color: #655b51 #191715; }
 .playalong-shape { min-width: 0; overflow: hidden; }
 
 @media (max-width: 899px) { .playalong-tools { grid-row: 1; } }
+@keyframes next-chord-arrive {
+  from { opacity: 0; transform: translateY(6px) scale(.96); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.next-chord-preview {
+  animation: next-chord-arrive 220ms ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .next-chord-preview { animation: none; }
+}

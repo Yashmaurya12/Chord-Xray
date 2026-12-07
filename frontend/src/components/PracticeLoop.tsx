@@ -19,7 +19,7 @@ type Arrangement = NonNullable<TrackAnalysis["arrangement"]>;
 
 export function PracticeLoop({
   trackId, chords, bpm, meter, beats, duration, arrangement, boundaries = [], transpose,
-  capo, time, playing, detail, keyEstimate, chromaKey, chordKey, keySource, editResolutions = [],
+  capo, leftHanded = false, time, playing, detail, keyEstimate, chromaKey, chordKey, keySource, editResolutions = [],
   loop, playbackRate, loopPassCounter, metronomeEnabled, onToggleMetronome,
   onStartGuidedPractice, onPlaybackRate,
   onLoop, onCapo, onSeek, onTranspose, onPreviewChord,
@@ -28,7 +28,7 @@ export function PracticeLoop({
   keyEstimate?: string | null; chromaKey?: string | null; chordKey?: string | null;
   keySource?: "chroma" | "chords" | "chroma+chords" | null;
   editResolutions?: EditResolution[];
-  arrangement?: Arrangement | null; boundaries?: number[]; transpose: number; capo: number;
+  arrangement?: Arrangement | null; boundaries?: number[]; transpose: number; capo: number; leftHanded?: boolean;
   loop: LoopRegion; playbackRate: number; loopPassCounter: number;
   metronomeEnabled: boolean; onToggleMetronome: () => void;
   time: number; playing: boolean; detail: ReactNode;
@@ -303,7 +303,7 @@ export function PracticeLoop({
       </div>
     </details>
     <PracticeProgress trackId={trackId} progress={progress} onImport={setProgress} />
-    <ChordChangeTrainer chords={chords} bpm={bpm} meter={meter} duration={duration} capo={capo}
+    <ChordChangeTrainer chords={chords} bpm={bpm} meter={meter} duration={duration} capo={capo} leftHanded={leftHanded}
       metronomeEnabled={metronomeEnabled} onToggleMetronome={onToggleMetronome} onLoop={onLoop} />
     <div className="chord-sheet-meta text-sm">
       <span title={keySource ? `Chroma: ${chromaKey ?? "unknown"}; chord-derived: ${chordKey ?? "unknown"}` : undefined}>

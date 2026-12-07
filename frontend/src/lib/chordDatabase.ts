@@ -445,6 +445,7 @@ export function renderChordSVG(
     foreground?: string;
     background?: string;
     accentColor?: string;
+    leftHanded?: boolean;
   } = {}
 ): string {
   const {
@@ -453,6 +454,7 @@ export function renderChordSVG(
     foreground = "#EAE5DC",
     background = "#141312",
     accentColor = "#D4845A",
+    leftHanded = false,
   } = options;
 
   const ink = escapeSVG(foreground);
@@ -471,7 +473,7 @@ export function renderChordSVG(
   const lastY = firstY + visibleFrets * fretGap;
   const lastX = firstX + 5 * stringGap;
 
-  const xPos = (i: number) => firstX + i * stringGap;
+  const xPos = (i: number) => firstX + (leftHanded ? 5 - i : i) * stringGap;
   const yPos = (f: number) => firstY + (f - baseFret + 0.5) * fretGap;
 
   let svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeSVG(chord.fullName)}">

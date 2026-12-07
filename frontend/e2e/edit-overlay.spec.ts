@@ -7,6 +7,8 @@ import { estimateTapTempo } from "../src/lib/tapTempo";
 import { chordPitchClasses, estimateMidiPitch, matchesExpectedPitch } from "../src/lib/micScoring";
 import { findHardChordChanges } from "../src/lib/chordTrainer";
 import { simplifyChord } from "../src/components/ChordProgression";
+import { getChord, renderChordSVG } from "../src/lib/chordDatabase";
+import { isChordWithinNextBeat } from "../src/lib/chordPreview";
 import { addPracticeTime, emptyPracticeProgress, exportPracticeProgress, importPracticeProgress, mergePracticeProgress, recordLoopCompletions, recordPassRating } from "../src/lib/practiceProgress";
 import type { TrackAnalysis } from "../src/types/analysis";
 
@@ -110,6 +112,15 @@ test("practice progress stores loop ratings and safely checks JSON song identity
   expect(importPracticeProgress(exportPracticeProgress(missed), "track-a")).toEqual(missed);
   expect(() => importPracticeProgress(exportPracticeProgress(missed), "track-b")).toThrow("different song");
   expect(mergePracticeProgress(emptyPracticeProgress("track-a"), missed)).toEqual(missed);
+});
+
+test("left-handed chord charts mirror the string order and preview opens one beat early", () => {
+  const cShape = getChord("C")[0];
+  expect(renderChordSVG(cShape)).toContain('<circle cx="195" cy="50" r="5"');
+  expect(renderChordSVG(cShape, { leftHanded: true })).toContain('<circle cx="45" cy="50" r="5"');
+  expect(isChordWithinNextBeat(4, 4.5, 120)).toBe(true);
+  expect(isChordWithinNextBeat(4, 4.51, 120)).toBe(false);
+  expect(isChordWithinNextBeat(4, 3.9, 120)).toBe(false);
 });
 
 test("local mic scoring accepts chord tones and prefers available note targets", () => {

@@ -5,9 +5,10 @@ import type { ChordEvent } from "@/types/analysis";
 import { getChord, renderChordSVG, transposeChord } from "@/lib/chordDatabase";
 import { findHardChordChanges } from "@/lib/chordTrainer";
 
-export function ChordChangeTrainer({ chords, bpm, meter, duration, capo, metronomeEnabled,
+export function ChordChangeTrainer({ chords, bpm, meter, duration, capo, leftHanded = false, metronomeEnabled,
   onLoop, onToggleMetronome }: {
   chords: ChordEvent[]; bpm: number; meter: string; duration: number; capo: number;
+  leftHanded?: boolean;
   metronomeEnabled: boolean; onLoop: (startSec: number, endSec: number) => void; onToggleMetronome: () => void;
 }) {
   const changes = useMemo(() => findHardChordChanges(chords, bpm, meter, duration, capo),
@@ -33,7 +34,7 @@ export function ChordChangeTrainer({ chords, bpm, meter, duration, capo, metrono
           <div className="my-2 grid grid-cols-2 gap-3">
             {[fromShape, toShape].map((shape, index) => <div key={index} className="text-center">
               {shape && <div className="mx-auto w-24" dangerouslySetInnerHTML={{
-                __html: renderChordSVG(shape, { accentColor: "#d9d0c5" }),
+                __html: renderChordSVG(shape, { accentColor: "#d9d0c5", leftHanded }),
               }} />}
               <span className="text-xs">{index ? "Next shape" : "Starting shape"}</span>
             </div>)}

@@ -5,8 +5,9 @@ import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft, Repeat2, RefreshCw } from "lucide-react";
 import { AudioEngine } from "@/engine/AudioEngine";
 import { FretboardRenderer } from "@/engine/FretboardRenderer";
-import { getChord, transposeChord } from "@/lib/chordDatabase";
+import { getChord, renderChordSVG, transposeChord } from "@/lib/chordDatabase";
 import { transposeNotes } from "@/lib/fretboardSolver";
+import { isChordWithinNextBeat } from "@/lib/chordPreview";
 import { buildBundledDemo } from "@/lib/demoTrack";
 import { appendEditGroup, foldEffectiveOperations, migrateLegacyEdits, projectEditsToLegacyView, readTrackEdits,
   subscribeToEditChanges } from "@/lib/editOverlay";
@@ -104,6 +105,7 @@ function StudioSession({ trackId }: { trackId: string }) {
   const hasSavedCapo = useRef(false);
   const [capo, setCapo] = useState(0);
   const [manualTuning, setManualTuning] = useState("auto");
+  const [leftHanded, setLeftHanded] = useState(false);
   const [handPosition, setHandPosition] = useState<number | undefined>();
   const [voicings, setVoicings] = useState<Record<string, string>>({});
   const [corrections, setCorrections] = useState<Record<string, Correction>>({});
@@ -205,6 +207,7 @@ function StudioSession({ trackId }: { trackId: string }) {
       hasSavedCapo.current = Number.isInteger(saved.capo);
       setCapo(saved.capo ?? 0);
       setManualTuning(saved.manualTuning ?? "auto");
+      setLeftHanded(saved.leftHanded ?? false);
       setHandPosition(saved.handPosition ?? undefined);
       setVoicings(saved.voicings ?? {});
       setCorrections(saved.corrections ?? {});
@@ -236,14 +239,14 @@ function StudioSession({ trackId }: { trackId: string }) {
     engine.setLoop(loop);
     try {
       localStorage.setItem(settingsKey, JSON.stringify({
-        playbackRate, transposeSemitones, mixer, capo, manualTuning, handPosition,
+        playbackRate, transposeSemitones, mixer, capo, manualTuning, leftHanded, handPosition,
         voicings, vocabulary, rhythm, snap, countIn,
       }));
     } catch {
       setPracticeMessage("Settings could not be saved in this browser.");
     }
   }, [settingsKey, restored, isReady, playbackRate, transposeSemitones, mixer,
-    capo, manualTuning, handPosition, voicings, vocabulary, rhythm, snap, countIn]);
+    capo, manualTuning, leftHanded, handPosition, voicings, vocabulary, rhythm, snap, countIn]);
 
   useEffect(() => {
     const engine = engineRef.current;
@@ -734,6 +737,11 @@ function StudioSession({ trackId }: { trackId: string }) {
   }, [activeChord, simplify, voicings, practiceChord, capo]);
   const activeIndex = activeChord ? transposedChords.indexOf(activeChord) : -1;
   const nextChord = transposedChords.find((chord) => chord.start_sec > currentTimeSec);
+  const nextChordPreview = nextChord && analysis &&
+    isChordWithinNextBeat(currentTimeSec, nextChord.start_sec, analysis.meta.bpm) ? nextChord : null;
+  const nextChordShape = nextChordPreview ? (getChord(nextChordPreview.symbol).find((shape) =>
+    shape.frets.every((fret, index) => fret === nextChordPreview.fingering_frets[index])) ??
+    getChord(nextChordPreview.symbol)[0]) : undefined;
   const editedChord = editedIndex === null ? undefined : correctedChords[editedIndex];
 
   const activeNotes = useMemo(() => {
@@ -852,6 +860,15 @@ function StudioSession({ trackId }: { trackId: string }) {
             {capo > 0 && activeIndex >= 0 && <> · Play <strong>{activeChord?.symbol}</strong> · Capo {capo}</>}
             {nextChord && <> · Next <strong>{nextChord.symbol}</strong></>}
           </p>
+          {nextChordPreview && nextChordShape && <aside key={nextChordPreview.symbol} className="next-chord-preview flex w-24 flex-col items-center rounded border border-[#51483e] p-1"
+            aria-live="polite" aria-label={`Next chord preview ${nextChordPreview.symbol}, within one beat`}>
+            <span className="text-xs">Next · 1 beat</span>
+            <div className="w-full" dangerouslySetInnerHTML={{ __html: renderChordSVG(nextChordShape,
+              { accentColor: "#d9d0c5", leftHanded }) }} />
+          </aside>}
+          <StudioSwitch checked={leftHanded} onChange={setLeftHanded} title="Mirror chord diagrams for left-handed playing">
+            Left-handed diagrams
+          </StudioSwitch>
           <button type="button" className="inline-flex min-h-10 items-center gap-2 rounded border border-[#655b51] px-2 disabled:opacity-40"
             title="Loop the current chord" disabled={!activeChord} onClick={() => {
               if (!activeChord) return;
@@ -1024,7 +1041,7 @@ function StudioSession({ trackId }: { trackId: string }) {
                 keyEstimate={analysis.meta.key} chromaKey={analysis.meta.chroma_key}
                 chordKey={analysis.meta.chord_key} keySource={analysis.meta.key_source} editResolutions={editResolutions}
                 arrangement={analysis.arrangement} boundaries={analysis.arrangement?.change_boundaries ?? analysis.bar_boundaries}
-                transpose={transposeSemitones} capo={capo} time={currentTimeSec} playing={isPlaying}
+                transpose={transposeSemitones} capo={capo} leftHanded={leftHanded} time={currentTimeSec} playing={isPlaying}
                 loop={loop} playbackRate={playbackRate} loopPassCounter={loopPassCounter}
                 metronomeEnabled={metronomeEnabled} onToggleMetronome={handleToggleMetronome}
                 onStartGuidedPractice={startGuidedPractice} onPlaybackRate={handleRateChange}
@@ -1040,7 +1057,7 @@ function StudioSession({ trackId }: { trackId: string }) {
 
         {analysis && <ChartCheck key={trackId} title={analysis.meta.title} chords={analysis.chords} onSeek={handleSeek} />}
 
-        <NeckVisualizer instrument={instrument} activeChord={currentDiagram} capo={capo}
+        <NeckVisualizer instrument={instrument} activeChord={currentDiagram} capo={capo} leftHanded={leftHanded}
           activeNotes={activeNotes}
           onVoicing={(symbol, shapeCode) => setVoicings((prior) => ({ ...prior, [symbol]: shapeCode }))}
           onEdit={activeIndex < 0 ? undefined : () => setEditedIndex(activeIndex)} />
@@ -1112,6 +1129,7 @@ function StudioSession({ trackId }: { trackId: string }) {
             } }]);
           }} />}
         <ChordLibrary shape={currentDiagram?.symbol} selected={currentDiagram ? voicings[currentDiagram.symbol] : undefined}
+          leftHanded={leftHanded}
           onSelect={(symbol, shapeCode) => setVoicings((previous) => ({ ...previous, [symbol]: shapeCode }))} />
 
         {/* Stem Console */}
