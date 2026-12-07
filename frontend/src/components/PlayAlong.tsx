@@ -9,6 +9,7 @@ import { simplifyChord } from "./ChordProgression";
 import { renderChordPro } from "@/lib/chordProExport";
 import { buildLeadSheetLines, groupLeadSheetChords } from "@/lib/leadSheet";
 import { createMidiFile } from "@/lib/midiExport";
+import { renderMusicXML } from "@/lib/musicXmlExport";
 import type { NoteEvent } from "@/types/analysis";
 
 const stamp = "(\\d{1,3}):([0-5]\\d(?:[.:]\\d{1,3})?)";
@@ -136,9 +137,9 @@ function StrummingPattern({ pattern, onChange, bpm, chord, capo }: {
   </section>;
 }
 
-export function PlayAlong({ trackId, title, duration, chords, midiChords = chords, midiNotes = [], activeIndex, time, playing, bpm, midiBpm = bpm, meter = "4/4", capo, simplify, leftHanded = false, onSeek, grid, practice, onViewChange }: {
+export function PlayAlong({ trackId, title, duration, chords, midiChords = chords, midiNotes = [], barBoundaries = [], activeIndex, time, playing, bpm, midiBpm = bpm, meter = "4/4", capo, simplify, leftHanded = false, onSeek, grid, practice, onViewChange }: {
   trackId: string; title: string; duration: number; chords: ChordEvent[]; activeIndex: number; time: number; playing: boolean;
-  midiChords?: ChordEvent[]; midiNotes?: NoteEvent[];
+  midiChords?: ChordEvent[]; midiNotes?: NoteEvent[]; barBoundaries?: number[];
   bpm: number; midiBpm?: number; meter?: string; capo: number; simplify: boolean; leftHanded?: boolean; onSeek: (seconds: number) => void; grid: React.ReactNode; practice: React.ReactNode; onViewChange: () => void;
 }) {
   const [lyrics, setLyrics] = useState("");
@@ -243,6 +244,16 @@ export function PlayAlong({ trackId, title, duration, chords, midiChords = chord
     URL.revokeObjectURL(url);
   }
 
+  function exportMusicXmlFile() {
+    const content = renderMusicXML(title, midiBpm, meter, capo, barBoundaries, duration, chords, lines);
+    const url = URL.createObjectURL(new Blob([content], { type: "application/vnd.recordare.musicxml+xml;charset=utf-8" }));
+    const link = window.document.createElement("a");
+    link.href = url;
+    link.download = `${title.replace(/[<>:"/\\|?*\x00-\x1f]/g, "-").trim() || "song"}.musicxml`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
   function shown(chord: ChordEvent) { return simplify ? simplifyChord(chord.symbol) : chord.symbol; }
   const current = chords[activeIndex];
   const shapes = new Map<string, ChordEvent>();
@@ -285,6 +296,9 @@ export function PlayAlong({ trackId, title, duration, chords, midiChords = chord
               </button>
               <button type="button" className="playalong-button" onClick={exportMidiFile}>
                 <Download size={16} /> Export MIDI
+              </button>
+              <button type="button" className="playalong-button" onClick={exportMusicXmlFile}>
+                <Download size={16} /> Export MusicXML
               </button>
             </div>
           </header>

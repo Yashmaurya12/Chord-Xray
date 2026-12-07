@@ -43,6 +43,7 @@ YouTube search and downloading require network access and the backend's `yt-dlp`
 - Export the current edited chord timeline and timed lyrics as a ChordPro `.cho` file, including the selected capo.
 - Print a lead sheet with chord symbols above timed lyric words and capo-relative chord diagrams; choose **Save as PDF** in the browser print dialog.
 - Export MIDI with the corrected chord progression and edited/transposed guitar notes, plus the song tempo and meter.
+- Export a MusicXML chord-and-lyric lead sheet with bar positions, capo, tempo, and time signature for notation software.
 
 ### Listen and view notes
 

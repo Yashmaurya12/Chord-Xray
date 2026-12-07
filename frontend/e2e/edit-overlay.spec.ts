@@ -15,6 +15,7 @@ import { nextTabNoteIndex } from "../src/lib/tabKeyboard";
 import { renderChordPro } from "../src/lib/chordProExport";
 import { buildLeadSheetLines, groupLeadSheetChords } from "../src/lib/leadSheet";
 import { createMidiFile } from "../src/lib/midiExport";
+import { renderMusicXML } from "../src/lib/musicXmlExport";
 import { addPracticeTime, emptyPracticeProgress, exportPracticeProgress, importPracticeProgress, mergePracticeProgress, recordLoopCompletions, recordPassRating } from "../src/lib/practiceProgress";
 import type { TrackAnalysis } from "../src/types/analysis";
 
@@ -203,6 +204,23 @@ test("MIDI export writes a standard file with meter, chord, and edited note even
   expect(ascii).toContain(String.fromCharCode(0x90, 48, 74));
   expect(ascii).toContain(String.fromCharCode(0x90, 64, 102));
   expect(ascii).toContain(String.fromCharCode(0x80, 64, 0));
+});
+
+test("MusicXML export places capo, edited chords, and timed words in the matching bars", () => {
+  const xml = renderMusicXML("Song & Practice", 120, "4/4", 2, [0, 2, 4], 4, [
+    { start_sec: 0, end_sec: 1, symbol: "C", confidence: 1 },
+    { start_sec: 1, end_sec: 2, symbol: "F#m", confidence: 1 },
+    { start_sec: 2, end_sec: 4, symbol: "Am", confidence: 1 },
+  ] as never, [
+    { time: 1, text: "hello", section: "Verse", words: [{ time: 1, text: "hello" }] },
+  ]);
+  expect(xml).toContain("<work-title>Song &amp; Practice</work-title>");
+  expect(xml).toContain("<beats>4</beats><beat-type>4</beat-type>");
+  expect(xml).toContain("<words>Capo 2</words>");
+  expect(xml).toContain("<root-step>F</root-step><root-alter>1</root-alter>");
+  expect(xml).toContain("<kind text=\"F#m\">minor</kind><offset>960</offset>");
+  expect(xml).toContain("<words>hello</words>");
+  expect(xml).toContain("<measure number=\"2\">");
 });
 
 test("local mic scoring accepts chord tones and prefers available note targets", () => {
