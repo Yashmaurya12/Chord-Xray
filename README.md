@@ -31,6 +31,7 @@ YouTube search and downloading require network access and the backend's `yt-dlp`
 - Show a best-fit playable suggestion when repeats are uncertain and label it as low confidence. Use **Original** or **Show full detail** to inspect the underlying chord timeline.
 - Compare capo positions from fret 0 through 7, favoring open chord shapes and penalizing harder barre shapes. The recommended capo appears in the arrangement and can be changed in the studio.
 - Loop an entire section with **Loop Section** or set an A–B loop from the playhead.
+- Use guided practice to start a loop at a selected slow speed, mark completed passes clean or missed, and automatically step the speed up after a configurable clean-pass count.
 - Edit chord names in a progression and apply the correction to matching repeats. These edits are saved in the browser for that track.
 - View a detected strumming pattern on an eighth-note count: `1 & 2 & 3 & 4 &` in 4/4 or `1 & 2 & 3 &` in 3/4. The slots show downstroke (`D`/`↓`), upstroke (`U`/`↑`), muted/percussive transient (`x`/`×`), or rest (`-`). When evidence is inconclusive, the studio uses a canonical suggested pattern.
 - Use the optional low-volume synthesized chord guide to compare a progression with the original audio.
@@ -42,6 +43,7 @@ YouTube search and downloading require network access and the backend's `yt-dlp`
 - Slow playback from `0.5x` to `1.0x` with pitch-preserving audio where the browser supports it.
 - Transpose stems and notation together with an AudioWorklet (requires HTTPS or localhost and browser AudioWorklet support).
 - Use the count-in, A–B looping, and studio keyboard shortcuts: `Space` play/pause, `A` set loop start, `B` set loop end, and `L` toggle looping.
+- Run the independent metronome while audio is playing or paused, tap in a tempo, and apply a tempo override to an uploaded track's beat grid. The app rebuilds the derived chords and strumming from cached stems without changing the base analysis.
 - Correct a cached song's beat grid in the studio: choose 3/4 or 4/4, select beat 1, and drag bar lines. Saving rebuilds chords, sections, and strumming from the existing separated stems without repeating separation.
 - View guitar or bass notes on a scrolling, high-DPI fretboard synchronized to the Web Audio clock.
 - Edit guitar tab notes by moving, adding, removing, or changing a note's string and fret. Tab edits and practice settings are saved per track in this browser.

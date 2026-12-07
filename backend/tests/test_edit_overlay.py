@@ -46,6 +46,19 @@ def test_sparse_grid_correction_builds_bar_boundaries_and_keeps_beat_array_out_o
     assert "beats" not in op.payload
 
 
+def test_sparse_tempo_override_rescales_the_derived_grid():
+    base = make_track()
+    op = operation("tempo-1", "tempo-group", "beatGrid.set", {"tempoDeltaBpm": 10},
+                   {"startSec": 0, "toleranceBeats": 0.5})
+
+    grid, resolutions = edit_overlay._make_grid(base, [edit_overlay._safe_operation(op, [])])
+
+    assert grid is not None
+    assert grid["beats"][8] == pytest.approx(4 * 120 / 130)
+    assert resolutions["tempo-1"]["status"] == "applied"
+    assert "beats" not in op.payload
+
+
 def test_grid_anchor_outside_half_beat_is_unresolved_not_moved():
     op = operation("grid-1", "grid-group", "beatGrid.set", {
         "anchorDeltas": [{"timeSec": 20.0, "deltaSec": .1}],

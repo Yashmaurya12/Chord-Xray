@@ -3,6 +3,7 @@ import { editHistoryState, foldEffectiveOperations, importTrackEdits } from "../
 import { buildBarReviewCards, repeatReviewForBar, selectedRepeatTargets } from "../src/lib/barReview";
 import { recordCleanPracticePass } from "../src/lib/guidedPractice";
 import { SyncClock } from "../src/engine/SyncClock";
+import { estimateTapTempo } from "../src/lib/tapTempo";
 import type { TrackAnalysis } from "../src/types/analysis";
 
 test("append-only undo and redo fold restores the whole edit group", () => {
@@ -81,6 +82,11 @@ test("sync clock marks an A-B loop wrap for guided pass review", () => {
   clock.play(2);
   audioTime = 2.1;
   expect(clock.tick()).toEqual({ timeSec: 2, looped: true, ended: false });
+});
+
+test("tap tempo uses the middle tap spacing and waits for enough taps", () => {
+  expect(estimateTapTempo([0, 500])).toBeNull();
+  expect(estimateTapTempo([0, 500, 1000, 1900, 2400])).toBe(120);
 });
 
 test("edit import rejects a mismatched audio hash", async () => {

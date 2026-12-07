@@ -19,6 +19,7 @@ import { ChordProgression, simplifyChord, StudioSwitch } from "@/components/Chor
 import { TabEditor } from "@/components/TabEditor";
 import { PracticeLoop } from "@/components/PracticeLoop";
 import { BeatGridEditor } from "@/components/BeatGridEditor";
+import { RhythmControls } from "@/components/RhythmControls";
 import { EditTransfer } from "@/components/EditTransfer";
 import { EditHistory } from "@/components/EditHistory";
 import { BarReview } from "@/components/BarReview";
@@ -80,6 +81,7 @@ function StudioSession({ trackId }: { trackId: string }) {
   const [currentTimeSec, setCurrentTimeSec] = useState(0);
   const [playbackRate, setPlaybackRate] = useState(1.0);
   const [loopPassCounter, setLoopPassCounter] = useState(0);
+  const [metronomeEnabled, setMetronomeEnabled] = useState(false);
   const [transposeSemitones, setTransposeSemitones] = useState(0);
   const [instrument, setInstrument] = useState<InstrumentMode>("guitar");
   const [mixer, setMixer] = useState<MixerMap>(INITIAL_MIXER);
@@ -241,6 +243,17 @@ function StudioSession({ trackId }: { trackId: string }) {
     }
   }, [settingsKey, restored, isReady, playbackRate, transposeSemitones, mixer,
     capo, manualTuning, handPosition, voicings, vocabulary, rhythm, snap, countIn]);
+
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine || !isReady || !analysis) return;
+    if (metronomeEnabled) {
+      const meter = Number(analysis.meta.time_signature.split("/")[0]) === 3 ? 3 : 4;
+      void engine.startMetronome(analysis.meta.bpm * playbackRate, meter);
+    } else {
+      engine.stopMetronome();
+    }
+  }, [analysis, isReady, metronomeEnabled, playbackRate]);
 
   // Latest state refs for 60fps requestAnimationFrame loop without re-subscribing
   const stateRef = useRef({
@@ -506,6 +519,46 @@ function StudioSession({ trackId }: { trackId: string }) {
     setPlaybackRate(rate);
     engineRef.current?.setPlaybackRate(rate);
   }, []);
+
+  const handleToggleMetronome = useCallback(() => {
+    const engine = engineRef.current;
+    if (metronomeEnabled) {
+      engine?.stopMetronome();
+      setMetronomeEnabled(false);
+      return;
+    }
+    const meter = Number(analysis?.meta.time_signature.split("/")[0]) === 3 ? 3 : 4;
+    if (analysis) void engine?.startMetronome(analysis.meta.bpm * playbackRate, meter);
+    setMetronomeEnabled(true);
+  }, [metronomeEnabled, analysis, playbackRate]);
+
+  const handleTempoOverride = useCallback(async (targetBpm: number) => {
+    if (!analysis || trackId === "demo" || !analysis.beats.length) {
+      throw new Error("A saved beat grid is needed to apply a tempo override.");
+    }
+    const tempoDeltaBpm = Number((targetBpm - analysis.meta.bpm).toFixed(3));
+    if (Math.abs(tempoDeltaBpm) < 0.1) return;
+    const document = await appendEditGroup(trackId, [{
+      type: "beatGrid.set",
+      anchor: { startSec: analysis.beats[0], toleranceBeats: 0.5 },
+      payload: { tempoDeltaBpm },
+    }]);
+    const response = await fetch(`${API_URL}/api/tracks/${trackId}/derive`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ schemaVersion: 1, audioHash: trackId,
+        revision: document.revision, operations: document.operations }),
+    });
+    if (!response.ok) {
+      const body = await response.json().catch(() => null);
+      throw new Error(body?.detail || "The beat grid could not be rebuilt.");
+    }
+    const derived = await response.json() as { analysis: TrackAnalysis; resolutions: EditResolution[] };
+    setAnalysis(derived.analysis);
+    setCorrections({});
+    setTabEdits({});
+    setEditResolutions(derived.resolutions);
+    setEditDocument(await readTrackEdits(trackId));
+  }, [analysis, trackId]);
 
   const saveEditGroup = useCallback(async (operations: EditOperationInput[]) => {
     if (trackId === "demo" || !operations.length) return;
@@ -927,6 +980,9 @@ function StudioSession({ trackId }: { trackId: string }) {
             onAlternative={(index, symbol) => void applyChordChoice(index, symbol)}
           />);
           return <>
+            <RhythmControls trackId={trackId} analysis={analysis} playbackRate={playbackRate}
+              metronomeEnabled={metronomeEnabled} onToggleMetronome={handleToggleMetronome}
+              onApplyTempo={handleTempoOverride} />
             {trackId !== "demo" && <BeatGridEditor trackId={trackId} analysis={analysis}
               onSaved={(updated, resolutions) => {
                 setAnalysis(updated);

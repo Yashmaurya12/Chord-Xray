@@ -22,6 +22,13 @@ export class AudioEngine {
   private masterGain: GainNode | null = null;
   private channels: Partial<Record<StemKey, StemChannel>> = {};
   private clock = new SyncClock();
+  private metronomeTimer: number | null = null;
+  private metronomeGeneration = 0;
+  private metronomeBpm = 120;
+  private metronomeMeter = 4;
+  private nextMetronomeTime = 0;
+  private metronomeBeat = 0;
+  private metronomeOscillators = new Set<OscillatorNode>();
   private mixer: MixerMap = {
     vocals: { gain: 1.0, muted: false, solo: false },
     guitar: { gain: 1.0, muted: false, solo: false },
@@ -224,6 +231,66 @@ export class AudioEngine {
     });
   }
 
+  async startMetronome(bpm: number, meter: number): Promise<boolean> {
+    this.setMetronomeTempo(bpm, meter);
+    const context = this.ctx;
+    const master = this.masterGain;
+    if (!context || !master) return false;
+    if (this.metronomeTimer !== null) return true;
+
+    const generation = ++this.metronomeGeneration;
+    await context.resume();
+    if (generation !== this.metronomeGeneration || this.ctx !== context || this.masterGain !== master) return false;
+    this.nextMetronomeTime = context.currentTime + 0.04;
+    this.metronomeBeat = 0;
+    this.metronomeTimer = window.setInterval(() => this.scheduleMetronomeClicks(), 25);
+    this.scheduleMetronomeClicks();
+    return true;
+  }
+
+  setMetronomeTempo(bpm: number, meter: number): void {
+    this.metronomeBpm = Math.max(30, Math.min(300, Number.isFinite(bpm) ? bpm : 120));
+    this.metronomeMeter = meter === 3 ? 3 : 4;
+  }
+
+  stopMetronome(): void {
+    this.metronomeGeneration++;
+    if (this.metronomeTimer !== null) window.clearInterval(this.metronomeTimer);
+    this.metronomeTimer = null;
+    this.metronomeBeat = 0;
+    for (const oscillator of this.metronomeOscillators) {
+      try { oscillator.stop(); } catch { /* The click already ended. */ }
+    }
+    this.metronomeOscillators.clear();
+  }
+
+  private scheduleMetronomeClicks(): void {
+    const context = this.ctx;
+    const master = this.masterGain;
+    if (!context || !master || context.state === "closed") return;
+    const horizon = context.currentTime + 0.12;
+    while (this.nextMetronomeTime <= horizon) {
+      const accent = this.metronomeBeat === 0;
+      const oscillator = context.createOscillator();
+      const gain = context.createGain();
+      const clickTime = this.nextMetronomeTime;
+      oscillator.type = "sine";
+      oscillator.frequency.value = accent ? 1320 : 880;
+      gain.gain.setValueAtTime(accent ? 0.2 : 0.12, clickTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, clickTime + 0.045);
+      oscillator.connect(gain).connect(master);
+      oscillator.start(clickTime);
+      oscillator.stop(clickTime + 0.05);
+      this.metronomeOscillators.add(oscillator);
+      oscillator.onended = () => {
+        this.metronomeOscillators.delete(oscillator);
+        oscillator.disconnect(); gain.disconnect();
+      };
+      this.nextMetronomeTime += 60 / this.metronomeBpm;
+      this.metronomeBeat = (this.metronomeBeat + 1) % this.metronomeMeter;
+    }
+  }
+
   setLoop(loop: LoopRegion): void {
     this.clock.setLoop(loop);
   }
@@ -304,6 +371,7 @@ export class AudioEngine {
   }
 
   dispose(): void {
+    this.stopMetronome();
     this.pause();
     for (const key of STEM_KEYS) {
       const ch = this.channels[key];
