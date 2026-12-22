@@ -13,26 +13,32 @@ export interface LeadSheetLine {
   trailingChords: string[];
 }
 
+// Keep spaces with their words and use character positions for scripts without spaces.
+function lyricParts(text: string): string[] {
+  return text.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]\s*|[^\s\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]+\s*|\s+/gu) ?? [];
+}
+
 export function buildLeadSheetLines(lines: ChordProLine[], chords: ChordEvent[]): LeadSheetLine[] {
+  const events = chords.filter((chord, index) => chord.symbol !== "N.C." &&
+    (index === 0 || chords[index - 1].symbol !== chord.symbol));
+  let cursor = 0;
   return lines.map((line, index) => {
-    const nextTime = lines[index + 1]?.time ?? Infinity;
-    const activeBefore = chords.filter((chord) => chord.symbol !== "N.C." && chord.start_sec < line.time && chord.end_sec > line.time).slice(-1);
-    const startsOnLine = chords.filter((chord) => chord.symbol !== "N.C." && chord.start_sec >= line.time && chord.start_sec < nextTime);
-    const events = [...activeBefore, ...startsOnLine];
-    const words: LeadSheetWord[] = (line.words ?? []).map((word) => ({ text: word.text, chords: [] }));
+    const end = lines[index + 1]?.time ?? Math.max(line.time + 2, ...events.map((event) => event.end_sec));
+    const parts = lyricParts(line.text);
+    const timed = line.words?.length ? line.words : parts.map((text, i) => ({
+      text, time: line.time + (end - line.time) * i / Math.max(1, parts.length),
+    }));
+    const words = timed.map((word) => ({ text: word.text, chords: [] as string[] }));
     const trailingChords: string[] = [];
-
-    for (const chord of events) {
-      if (!words.length) {
-        trailingChords.push(chord.symbol);
-        continue;
-      }
-      let target = (line.words ?? []).findIndex((word) => word.time >= chord.start_sec);
-      if (target < 0 && chord.start_sec <= (line.words?.[0]?.time ?? Infinity)) target = 0;
-      if (target < 0) trailingChords.push(chord.symbol);
-      else words[target].chords.push(chord.symbol);
+    while (cursor < events.length && events[cursor].start_sec < end) {
+      const chord = events[cursor++];
+      if (chord.end_sec <= line.time) continue;
+      if (!timed.length) { trailingChords.push(chord.symbol); continue; }
+      // A change belongs to the word already sounding at its timestamp.
+      let target = 0;
+      for (let i = 1; i < timed.length && timed[i].time <= chord.start_sec; i++) target = i;
+      words[target].chords.push(chord.symbol);
     }
-
     return { section: line.section ?? "", words, text: line.text, trailingChords };
   });
 }

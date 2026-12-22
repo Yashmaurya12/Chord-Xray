@@ -56,7 +56,7 @@ type WorkspaceTab = "practice" | "playalong" | "review" | "tools" | "notes";
 const WORKSPACE_TABS: { id: WorkspaceTab; label: string }[] = [
   { id: "practice", label: "Practice" },
   { id: "playalong", label: "Play Along" },
-  { id: "review", label: "Review" },
+  { id: "review", label: "Advanced" },
   { id: "tools", label: "Tools" },
   { id: "notes", label: "Notes" },
 ];
@@ -1084,6 +1084,9 @@ function StudioSession({ trackId }: { trackId: string }) {
             </div>
             <div id="studio-panel-review" role="tabpanel" aria-labelledby="studio-tab-review"
               hidden={workspaceTab !== "review"} className="space-y-4">
+              <details className="studio-panel">
+              <summary className="min-h-11 cursor-pointer py-2 font-semibold">Advanced review and edits</summary>
+              <div className="space-y-4">
               {detail}
               {editedChord && editedIndex !== null && (
                 <form key={editedIndex + ":" + editedChord.symbol + ":" + editedChord.start_sec}
@@ -1157,6 +1160,8 @@ function StudioSession({ trackId }: { trackId: string }) {
                   const displayed = transposeChord(symbol, transposeSemitones - capo);
                   if (displayed) void applyChordChoice(index, displayed);
                 }} />
+              </div>
+              </details>
             </div>
             <div hidden={workspaceTab !== "tools"} className="space-y-4">
               <RhythmControls trackId={trackId} analysis={analysis} playbackRate={playbackRate}

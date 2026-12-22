@@ -46,10 +46,6 @@ export function parseLyrics(source: string) {
   return lines.sort((a, b) => a.time - b.time);
 }
 
-function collapseAdjacentChordRepeats(chords: ChordEvent[]) {
-  return chords.filter((chord, index) => index === 0 || chords[index - 1].symbol !== chord.symbol);
-}
-
 type Stroke = "D" | "U" | "-";
 const DEFAULT_PATTERN: Stroke[] = ["D", "-", "D", "U", "-", "U", "D", "U"];
 const strokeLabels = { D: "Downstroke", U: "Upstroke", "-": "Rest" } as const;
@@ -173,18 +169,6 @@ export function PlayAlong({ trackId, title, duration, chords, midiChords = chord
   const phraseStart = Math.floor(Math.max(0, activeIndex) / 8) * 8;
   const start = section ? lines[first]?.time ?? 0 : chords[phraseStart]?.start_sec ?? 0;
   const end = section ? lines[last + 1]?.time ?? Infinity : chords[phraseStart + 8]?.start_sec ?? Infinity;
-  const entriesByLine = useMemo(() => {
-    let chordIndex = 0;
-    return lines.map((line, index) => {
-      const next = lines[index + 1]?.time ?? Infinity;
-      while (chordIndex < chords.length && chords[chordIndex].end_sec <= line.time) chordIndex++;
-      const entries: ChordEvent[] = [];
-      for (let i = chordIndex; i < chords.length && chords[i].start_sec < next; i++) {
-        if (chords[i].symbol !== "N.C.") entries.push(chords[i]);
-      }
-      return collapseAdjacentChordRepeats(entries);
-    });
-  }, [chords, lines]);
 
   useEffect(() => {
     try {
@@ -267,14 +251,6 @@ export function PlayAlong({ trackId, title, duration, chords, midiChords = chord
     if (!shapes.has(shown(chord))) shapes.set(shown(chord), chord);
   }
   if (current && current.symbol !== "N.C." && !shapes.has(shown(current))) shapes.set(shown(current), current);
-  function chip(chord: ChordEvent) {
-    return <button key={chord.start_sec} type="button" className="playalong-chip"
-      aria-current={chord === current ? "true" : undefined}
-      title={"Seek to " + chord.start_sec.toFixed(1) + " s"} onClick={() => onSeek(chord.start_sec)}>
-      {shown(chord)}
-    </button>;
-  }
-
   return <section aria-label="Song practice">
     {!workspaceMode && <div className="mb-2 flex flex-wrap items-center gap-2" role="group" aria-label="Practice view">
       <button type="button" className="playalong-button" aria-pressed={selectedView === "lyrics"} onClick={() => { onViewChange(); setView("lyrics"); }}>
@@ -343,27 +319,17 @@ export function PlayAlong({ trackId, title, duration, chords, midiChords = chord
           </div> : (
             <div className="mt-4 space-y-2">
               {lines.map((line, index) => {
-                const next = lines[index + 1]?.time ?? Infinity;
-                const entries = entriesByLine[index];
+                const sheet = leadSheetLines[index];
                 return <div key={index} className="playalong-line" ref={index === currentLine ? activeLine : undefined}
                   data-active={index === currentLine}>
                   {line.section && line.section !== lines[index - 1]?.section && <h3 className="mb-2 text-sm font-semibold">{line.section}</h3>}
-                  {line.words.length ? (
-                    <div className="flex flex-wrap gap-x-2 gap-y-1">
-                      {line.words.map((word, wordIndex) => {
-                        const nextWord = line.words[wordIndex + 1]?.time ?? next;
-                        const wordChanges = collapseAdjacentChordRepeats(entries.filter((chord) =>
-                          (wordIndex === 0 || chord.start_sec >= word.time) && chord.start_sec < nextWord));
-                        return <span key={wordIndex} className="inline-flex flex-col items-start justify-end gap-1">
-                          <span className="flex flex-wrap gap-1">{wordChanges.map(chip)}</span>
-                          <button type="button" className="text-left hover:underline" onClick={() => onSeek(word.time)}>{word.text}</button>
-                        </span>;
-                      })}
-                    </div>
-                  ) : <>
-                    <div className="mb-1 flex flex-wrap gap-1">{entries.map(chip)}</div>
-                    <button type="button" className="text-left hover:underline" onClick={() => onSeek(line.time)}>{line.text || "Instrumental"}</button>
-                  </>}
+                  <button type="button" className="lead-sheet-row" dir="auto" onClick={() => onSeek(line.time)}>
+                    {sheet.words.length ? sheet.words.map((word, wordIndex) => <span className="lead-sheet-word" key={wordIndex}>
+                      <span className="lead-sheet-chord">{word.chords.join(" ") || "\u00a0"}</span>
+                      <span className="lead-sheet-text">{word.text || "\u00a0"}</span>
+                    </span>) : <span>{line.text || "Instrumental"}</span>}
+                    {sheet.trailingChords.length > 0 && <span className="lead-sheet-chord">{sheet.trailingChords.join(" ")}</span>}
+                  </button>
                 </div>;
               })}
             </div>

@@ -297,6 +297,18 @@ html { scrollbar-color: #655b51 #191715; }
 
 .print-lead-sheet { display: none; }
 
+.lead-sheet-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  text-align: start;
+  line-height: 1.65;
+  max-width: 100%;
+}
+.lead-sheet-word { display: inline-flex; flex-direction: column; align-items: start; }
+.lead-sheet-chord { color: var(--accent-terracotta); font-weight: 700; line-height: 1.4; }
+.lead-sheet-text { white-space: pre-wrap; }
+
 .offline-status {
   position: fixed;
   inset: auto 0 0;
