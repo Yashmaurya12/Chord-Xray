@@ -30,6 +30,11 @@ export function buildLeadSheetLines(lines: ChordProLine[], chords: ChordEvent[])
     }));
     const words = timed.map((word) => ({ text: word.text, chords: [] as string[] }));
     const trailingChords: string[] = [];
+    const held = chords.findLast((chord) => chord.start_sec < line.time && chord.end_sec > line.time);
+    if (held && held.symbol !== "N.C.") {
+      if (words.length) words[0].chords.push(held.symbol);
+      else trailingChords.push(held.symbol);
+    }
     while (cursor < events.length && events[cursor].start_sec < end) {
       const chord = events[cursor++];
       if (chord.end_sec <= line.time) continue;
@@ -37,7 +42,7 @@ export function buildLeadSheetLines(lines: ChordProLine[], chords: ChordEvent[])
       // A change belongs to the word already sounding at its timestamp.
       let target = 0;
       for (let i = 1; i < timed.length && timed[i].time <= chord.start_sec; i++) target = i;
-      words[target].chords.push(chord.symbol);
+      if (words[target].chords.at(-1) !== chord.symbol) words[target].chords.push(chord.symbol);
     }
     return { section: line.section ?? "", words, text: line.text, trailingChords };
   });

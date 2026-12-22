@@ -156,11 +156,16 @@ export function PlayAlong({ trackId, title, duration, chords, midiChords = chord
   const storageKey = "chord-xray:play-along:" + trackId;
   const lyricSource = lyrics || catalog?.syncedLyrics || "";
   const lines = useMemo(() => parseLyrics(lyricSource), [lyricSource]);
-  const leadSheetLines = useMemo(() => buildLeadSheetLines(lines, chords), [lines, chords]);
-  const chordRows = useMemo(() => groupLeadSheetChords(chords), [chords]);
   const plainLyrics = !lyrics && !lines.length ? catalog?.plainLyrics : null;
+  const displayLines = useMemo(() => {
+    if (lines.length || !plainLyrics) return lines;
+    const rows = plainLyrics.split(/\r?\n/).map((row) => row.trim()).filter(Boolean);
+    return rows.map((text, index) => ({ text, section: "", words: [], time: duration * index / rows.length }));
+  }, [lines, plainLyrics, duration]);
+  const leadSheetLines = useMemo(() => buildLeadSheetLines(displayLines, chords), [displayLines, chords]);
+  const chordRows = useMemo(() => groupLeadSheetChords(chords), [chords]);
   const selectedView = workspaceMode ?? view ?? "practice";
-  const currentLine = lines.findLastIndex((line) => line.time <= time);
+  const currentLine = displayLines.findLastIndex((line) => line.time <= time);
   const section = lines[currentLine]?.section ?? lines[0]?.section;
   let first = Math.max(0, currentLine);
   while (first > 0 && section && lines[first - 1].section === section) first--;
@@ -307,10 +312,7 @@ export function PlayAlong({ trackId, title, duration, chords, midiChords = chord
               <button className="playalong-button" type="submit">Save lyrics</button>
               <button className="playalong-button" type="button" onClick={() => setDraft(null)}>Cancel</button>
             </div>
-          </form> : plainLyrics ? <div className="mt-4 space-y-2">
-            <p className="text-sm text-[#c7bfb5]">Line timing is unavailable for this recording.</p>
-            <p className="whitespace-pre-wrap">{plainLyrics}</p>
-          </div> : !lines.length ? <div className="mt-4 flex flex-wrap items-center gap-2 text-sm text-[#c7bfb5]" role="status">
+          </form> : !displayLines.length ? <div className="mt-4 flex flex-wrap items-center gap-2 text-sm text-[#c7bfb5]" role="status">
             {trackId === "demo" ? "This demo is instrumental." :
               lookupStatus === "loading" ? "Looking up lyrics…" :
               lookupStatus === "unavailable" ? "Could not reach the lyrics provider." : "No matching lyrics found."}
@@ -318,7 +320,8 @@ export function PlayAlong({ trackId, title, duration, chords, midiChords = chord
               onClick={() => setAttempt((value) => value + 1)}>Retry</button>}
           </div> : (
             <div className="mt-4 space-y-2">
-              {lines.map((line, index) => {
+              {plainLyrics && <p className="text-sm text-[#c7bfb5]">Lyric timing and chord positions are estimated.</p>}
+              {displayLines.map((line, index) => {
                 const sheet = leadSheetLines[index];
                 return <div key={index} className="playalong-line" ref={index === currentLine ? activeLine : undefined}
                   data-active={index === currentLine}>
