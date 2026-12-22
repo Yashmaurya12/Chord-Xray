@@ -1169,11 +1169,14 @@ function StudioSession({ trackId }: { trackId: string }) {
                 onApplyTempo={handleTempoOverride} />
               <MicFeedback key={trackId} analysis={analysis} chords={soundingChords}
                 expectedNotes={transposedNotes.guitar} time={currentTimeSec} playing={isPlaying} />
-              {trackId !== "demo" && <BeatGridEditor trackId={trackId} analysis={analysis}
+              {trackId !== "demo" && <details className="studio-panel">
+                <summary className="min-h-11 cursor-pointer py-2 font-semibold">Advanced beat grid editor</summary>
+                <BeatGridEditor trackId={trackId} analysis={analysis}
                 onSaved={(updated, resolutions) => {
                   setAnalysis(updated); setCorrections({}); setTabEdits({});
                   setEditResolutions(resolutions as EditResolution[]); void readTrackEdits(trackId).then(setEditDocument);
-                }} />}
+                }} />
+              </details>}
             </div>
           </>;
         })()}
